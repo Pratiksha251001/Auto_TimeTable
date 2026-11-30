@@ -1,147 +1,310 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import confetti from 'canvas-confetti';
-import { Header } from './components/Header';
+import { ActivePage, Header, ThemeMode } from './components/Header';
+import { HomeScreen } from './components/HomeScreen';
 import { GeneratorControls } from './components/GeneratorControls';
 import { DataManagement } from './components/DataManagement';
-import { TimetableGrid } from './components/TimetableGrid';
-import { ConflictAudit } from './components/ConflictAudit';
+import { SavedTimetableRecord, TimetableGrid } from './components/TimetableGrid';
+import { YearDirectory } from './components/YearDirectory';
 import { UploadModal } from './components/UploadModal';
 
 import {
-  defaultRooms,
-  defaultFaculty,
+  defaultAllocations,
   defaultClassGroups,
-  defaultAllocations
+  defaultFaculty,
+  defaultRooms
 } from './data/defaultData';
 
 import {
-  Room,
-  Faculty,
   ClassGroup,
-  SubjectAllocation,
   ConstraintSettings,
-  GenerationResult
+  Faculty,
+  GenerationResult,
+  Room,
+  SubjectAllocation
 } from './types/timetable';
 
 import { generateTimetable } from './utils/aiSolver';
-import { exportToExcel, exportElementToPDF } from './utils/exportUtils';
+import { exportToExcel } from './utils/exportUtils';
 import { ParsedDataset } from './utils/excelParser';
+import { AcademicYearKey } from './utils/yearClassifier';
+
+const SAVED_TABLES_STORAGE_KEY = 'timetable-studio-saved-tables-v1';
+
+function getInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem('timetable-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return 'dark';
+}
+
+function getInitialSavedTables(): SavedTimetableRecord[] {
+  try {
+    const raw = localStorage.getItem(SAVED_TABLES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export const App: React.FC = () => {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('timetable-theme', theme);
+    } catch {
+      // Ignore storage access restrictions
+    }
+  }, [theme]);
+
+  const handleToggleTheme = () => {
+    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  // Start on Front Home Screen; timetable generates only after user clicks Generate
+  const [activePage, setActivePage] = useState<ActivePage>('home');
+  const [selectedDept, setSelectedDept] = useState<string>('ALL');
+  const [selectedYear, setSelectedYear] = useState<AcademicYearKey>('ALL');
+  const [selectedClass, setSelectedClass] = useState<string>(defaultClassGroups[0]?.name || '');
+
   // Datasets
   const [rooms, setRooms] = useState<Room[]>(defaultRooms);
   const [faculty, setFaculty] = useState<Faculty[]>(defaultFaculty);
   const [classGroups, setClassGroups] = useState<ClassGroup[]>(defaultClassGroups);
   const [allocations, setAllocations] = useState<SubjectAllocation[]>(defaultAllocations);
 
-  // Settings
+  // Solver Settings
   const [settings, setSettings] = useState<ConstraintSettings>({
     workingDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
     periodsPerDay: 7,
     startTime: '09:00',
     periodDurationMinutes: 60,
-    lunchBreakPeriod: 4, // Period 4 (12:00 PM - 01:00 PM / 01:00 PM - 02:00 PM)
+    lunchBreakPeriod: 4,
     populationSize: 50,
     maxGenerations: 100,
     mutationRate: 0.1,
     preferMorningTheory: true
   });
 
-  // Solver State
+  // Solver State (null until user clicks Generate or loads a saved table)
   const [generationResult, setGenerationResult] = useState<GenerationResult | null>(null);
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
+
+  // Saved Timetables Library (persisted in localStorage)
+  const [savedTimetables, setSavedTimetables] = useState<SavedTimetableRecord[]>(
+    getInitialSavedTables
+  );
 
   // Modals
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
 
-  // Trigger AI Solver
-  const handleRunSolver = () => {
-    setIsGenerating(true);
-    setTimeout(() => {
-      const result = generateTimetable(allocations, rooms, settings);
-      setGenerationResult(result);
-      setIsGenerating(false);
-
-      if (result.hardConflictsCount === 0) {
-        confetti({
-          particleCount: 80,
-          spread: 70,
-          origin: { y: 0.6 }
-        });
-      }
-    }, 200);
+  const persistSavedTables = (records: SavedTimetableRecord[]) => {
+    setSavedTimetables(records);
+    try {
+      localStorage.setItem(SAVED_TABLES_STORAGE_KEY, JSON.stringify(records));
+    } catch {
+      // Ignore quota errors
+    }
   };
 
-  // Run initial solver on load
-  useEffect(() => {
-    handleRunSolver();
-  }, []);
+  const runSolverWith = useCallback(
+    (
+      nextAllocations: SubjectAllocation[],
+      nextRooms: Room[],
+      nextSettings: ConstraintSettings,
+      celebrate: boolean
+    ) => {
+      setIsGenerating(true);
+      setTimeout(() => {
+        const result = generateTimetable(nextAllocations, nextRooms, nextSettings);
+        setGenerationResult(result);
+        setIsGenerating(false);
 
-  // Handle uploaded data
+        if (celebrate && result.hardConflictsCount === 0) {
+          confetti({
+            particleCount: 60,
+            spread: 65,
+            origin: { y: 0.6 },
+            colors: ['#38B6FF', '#0077B6', '#FF1F8E', '#D8116D']
+          });
+        }
+      }, 350);
+    },
+    []
+  );
+
+  const handleRunSolver = useCallback(() => {
+    setActivePage('schedule');
+    runSolverWith(allocations, rooms, settings, true);
+  }, [allocations, rooms, settings, runSolverWith]);
+
+  const handleSaveTimetable = (label: string) => {
+    if (!generationResult) return;
+    const timestamp = new Date().toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const newRecord: SavedTimetableRecord = {
+      id: `saved-${Date.now()}`,
+      name: label,
+      savedAt: timestamp,
+      result: generationResult,
+      settings
+    };
+    persistSavedTables([newRecord, ...savedTimetables].slice(0, 12));
+  };
+
+  const handleLoadSavedTimetable = (record: SavedTimetableRecord) => {
+    setSettings(record.settings);
+    setGenerationResult(record.result);
+    setActivePage('schedule');
+  };
+
+  const handleDeleteSavedTimetable = (id: string) => {
+    persistSavedTables(savedTimetables.filter(item => item.id !== id));
+  };
+
   const handleUploadedData = (data: ParsedDataset) => {
     setRooms(data.rooms);
     setFaculty(data.faculty);
     setClassGroups(data.classGroups);
     setAllocations(data.allocations);
+    setSelectedDept('ALL');
+    setSelectedYear('ALL');
+    if (data.classGroups.length > 0) {
+      setSelectedClass(data.classGroups[0].name);
+    }
+    setGenerationResult(null);
+    setActivePage('schedule');
+  };
 
-    // Re-run solver with new dataset
-    setTimeout(() => {
-      const result = generateTimetable(data.allocations, data.rooms, settings);
-      setGenerationResult(result);
-    }, 100);
+  const handleUpdateAllocations = (updated: SubjectAllocation[]) => {
+    setAllocations(updated);
+    if (generationResult) {
+      runSolverWith(updated, rooms, settings, false);
+    }
+  };
+
+  const handleOpenClassFromDirectory = (
+    className: string,
+    year: AcademicYearKey,
+    dept: string
+  ) => {
+    setSelectedDept(dept);
+    setSelectedYear(year);
+    setSelectedClass(className);
+    setActivePage('schedule');
+  };
+
+  const handleSelectYearFromHome = (year: AcademicYearKey) => {
+    setSelectedDept('ALL');
+    setSelectedYear(year);
+    setActivePage('schedule');
   };
 
   return (
-    <div style={{ minHeight: '100vh', paddingBottom: '2rem' }}>
-      {/* Navigation Header */}
+    <div className="min-h-screen bg-[#E8ECF2] text-[#090A0F] transition-colors duration-200 dark:bg-[#030305] dark:text-[#F5F7FA]">
       <Header
-        generationResult={generationResult}
+        activePage={activePage}
+        onChangePage={setActivePage}
         isGenerating={isGenerating}
         onGenerate={handleRunSolver}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenUpload={() => setIsUploadOpen(true)}
-        onExportExcel={() => generationResult && exportToExcel(generationResult.schedule, settings)}
-        onExportPDF={() => exportElementToPDF('timetable-render-container', 'AI_Timetable_Schedule')}
-        totalFaculty={faculty.length}
-        totalClasses={classGroups.length}
-        totalRooms={rooms.length}
+        conflictCount={generationResult?.hardConflictsCount || 0}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
       />
 
-      {/* Main Grid View */}
-      <TimetableGrid
-        schedule={generationResult?.schedule || []}
-        settings={settings}
-        classGroups={classGroups}
-        faculty={faculty}
-        rooms={rooms}
-        conflicts={generationResult?.conflicts || []}
-      />
+      {activePage === 'home' && (
+        <HomeScreen
+          classGroups={classGroups}
+          facultyCount={faculty.length}
+          roomCount={rooms.length}
+          generationResult={generationResult}
+          onGetStarted={() => setActivePage('schedule')}
+          onSelectYearAndStart={handleSelectYearFromHome}
+          onOpenYearDirectory={() => setActivePage('years')}
+          onOpenUpload={() => setIsUploadOpen(true)}
+        />
+      )}
 
-      {/* Conflict Audit & Diagnostic Status */}
-      <ConflictAudit
-        generationResult={generationResult}
-        onReGenerate={handleRunSolver}
-      />
+      {activePage === 'schedule' && (
+        <TimetableGrid
+          generationResult={generationResult}
+          isGenerating={isGenerating}
+          onGenerate={handleRunSolver}
+          settings={settings}
+          classGroups={classGroups}
+          faculty={faculty}
+          rooms={rooms}
+          selectedDept={selectedDept}
+          onSelectDept={setSelectedDept}
+          selectedYear={selectedYear}
+          onSelectYear={setSelectedYear}
+          selectedClass={selectedClass}
+          onSelectClass={setSelectedClass}
+          savedTimetables={savedTimetables}
+          onSaveTimetable={handleSaveTimetable}
+          onLoadSavedTimetable={handleLoadSavedTimetable}
+          onDeleteSavedTimetable={handleDeleteSavedTimetable}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenUpload={() => setIsUploadOpen(true)}
+          onExportAllExcel={() =>
+            generationResult && exportToExcel(generationResult.schedule, settings)
+          }
+          onOpenAudit={() => setActivePage('data')}
+        />
+      )}
 
-      {/* Dataset Inspector & Management */}
-      <DataManagement
-        faculty={faculty}
-        allocations={allocations}
-        rooms={rooms}
-        classGroups={classGroups}
-        onUpdateAllocations={setAllocations}
-        onUpdateRooms={setRooms}
-      />
+      {activePage === 'years' && (
+        <YearDirectory
+          classGroups={classGroups}
+          schedule={generationResult?.schedule || []}
+          selectedDept={selectedDept}
+          onSelectDept={setSelectedDept}
+          selectedYear={selectedYear}
+          onSelectYear={setSelectedYear}
+          onOpenClassSchedule={handleOpenClassFromDirectory}
+        />
+      )}
 
-      {/* Modals */}
+      {activePage === 'data' && (
+        <DataManagement
+          faculty={faculty}
+          allocations={allocations}
+          rooms={rooms}
+          classGroups={classGroups}
+          generationResult={generationResult}
+          isGenerating={isGenerating}
+          onReGenerate={handleRunSolver}
+          onUpdateAllocations={handleUpdateAllocations}
+          onUpdateRooms={setRooms}
+        />
+      )}
+
       <GeneratorControls
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
         settings={settings}
-        onSaveSettings={(newSet) => {
-          setSettings(newSet);
-          setTimeout(handleRunSolver, 100);
+        onSaveSettings={newSettings => {
+          setSettings(newSettings);
+          if (generationResult) {
+            runSolverWith(allocations, rooms, newSettings, true);
+          }
         }}
       />
 

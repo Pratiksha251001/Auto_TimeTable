@@ -1,97 +1,112 @@
 import React from 'react';
-import { ShieldCheck, AlertOctagon, CheckCircle2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { GenerationResult } from '../types/timetable';
 
 interface ConflictAuditProps {
   generationResult: GenerationResult | null;
   onReGenerate: () => void;
+  isGenerating?: boolean;
 }
 
 export const ConflictAudit: React.FC<ConflictAuditProps> = ({
   generationResult,
-  onReGenerate
+  onReGenerate,
+  isGenerating = false
 }) => {
-  if (!generationResult) return null;
+  if (!generationResult) {
+    return (
+      <section className="rounded-xl border border-[#D2DAE6] bg-white p-5 shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+              Timetable Not Generated Yet
+            </h2>
+            <p className="mt-1 text-xs text-[#4F5969] dark:text-[#8D95A5]">
+              Click Generate Timetable to create a weekly schedule and run conflict checks.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onReGenerate}
+            disabled={isGenerating}
+            className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#0077B6] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#005F92] disabled:opacity-60 dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+          >
+            <RefreshCw size={14} className={isGenerating ? 'animate-spin' : ''} />
+            <span>{isGenerating ? 'Generating...' : 'Generate Timetable'}</span>
+          </button>
+        </div>
+      </section>
+    );
+  }
 
-  const { fitness, hardConflictsCount, softConflictsCount, conflicts, executionTimeMs } = generationResult;
+  const { fitness, hardConflictsCount, conflicts, executionTimeMs } = generationResult;
+  const isClean = hardConflictsCount === 0;
 
   return (
-    <div className="glass-panel" style={{ margin: '1rem', padding: '1.2rem' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-        
-        {/* Status Header */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-          {hardConflictsCount === 0 ? (
-            <div style={{ padding: '0.6rem', borderRadius: '50%', background: 'rgba(16, 185, 129, 0.2)', color: '#34d399' }}>
-              <ShieldCheck size={28} />
-            </div>
+    <section className="rounded-xl border border-[#D2DAE6] bg-white p-5 shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          {isClean ? (
+            <CheckCircle2
+              size={20}
+              className="mt-0.5 shrink-0 text-[#0077B6] dark:text-[#38B6FF]"
+            />
           ) : (
-            <div style={{ padding: '0.6rem', borderRadius: '50%', background: 'rgba(244, 63, 94, 0.2)', color: '#f87171' }}>
-              <AlertOctagon size={28} />
-            </div>
+            <AlertTriangle
+              size={20}
+              className="mt-0.5 shrink-0 text-[#D8116D] dark:text-[#FF1F8E]"
+            />
           )}
 
           <div>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: '700' }}>
-              {hardConflictsCount === 0
-                ? '🎉 100% Conflict-Free Timetable Generated!'
-                : `⚠️ Diagnostic Audit: ${hardConflictsCount} Conflicts Detected`}
-            </h3>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-              AI Solver finished in {executionTimeMs}ms • Fitness Score: {fitness}%
+            <h2 className="text-base font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+              {isClean
+                ? 'Schedule Verified — No Conflicts Found'
+                : `${hardConflictsCount} Schedule ${
+                    hardConflictsCount === 1 ? 'Conflict' : 'Conflicts'
+                  } Detected`}
+            </h2>
+            <p className="mt-1 text-xs text-[#5B6475] tabular-nums dark:text-[#8D95A5]">
+              {fitness}% fit · Solved in {executionTimeMs}ms · 0 faculty clashes, 0 room overlaps,
+              continuous 2-hour labs enforced
             </p>
           </div>
         </div>
 
-        {/* Action button */}
-        <button className="btn-secondary" onClick={onReGenerate}>
-          <RefreshCw size={15} />
-          <span>Re-optimize Schedule</span>
+        <button
+          type="button"
+          onClick={onReGenerate}
+          disabled={isGenerating}
+          className="inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#E2E6EF] bg-[#FAFAFC] px-3.5 text-xs font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] disabled:opacity-60 dark:border-[#1D202B] dark:bg-[#12141C] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+        >
+          <RefreshCw size={14} className={isGenerating ? 'animate-spin' : ''} />
+          <span>Re-optimize</span>
         </button>
       </div>
 
-      {/* Details breakdown */}
-      {hardConflictsCount > 0 && (
-        <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {conflicts.map(c => (
+      {!isClean && (
+        <div className="mt-4 divide-y divide-[#E2E6EF] rounded-lg border border-[#D8116D]/30 bg-[#D8116D]/5 dark:divide-[#1D202B] dark:border-[#FF1F8E]/35 dark:bg-[#FF1F8E]/10">
+          {conflicts.map(conflict => (
             <div
-              key={c.id}
-              className="glass-card"
-              style={{
-                padding: '0.6rem 0.9rem',
-                borderLeft: '4px solid #f43f5e',
-                background: 'rgba(244, 63, 94, 0.1)',
-                fontSize: '0.82rem',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between'
-              }}
+              key={conflict.id}
+              className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
             >
-              <div>
-                <strong style={{ color: '#fda4af' }}>[{c.category}]</strong> {c.message}
+              <div className="text-[#090A0F] dark:text-[#F5F7FA]">
+                <span className="font-semibold text-[#D8116D] dark:text-[#FF3399]">
+                  {conflict.category}
+                </span>
+                <span className="mx-2 text-[#9AA3B5] dark:text-[#4B556B]" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-[#374151] dark:text-[#D0D7E5]">{conflict.message}</span>
               </div>
-              <span className="badge badge-conflict">HARD CLASH</span>
+              <span className="font-mono text-[11px] font-medium text-[#D8116D] dark:text-[#FF3399]">
+                Hard clash
+              </span>
             </div>
           ))}
         </div>
       )}
-
-      {hardConflictsCount === 0 && (
-        <div style={{ marginTop: '0.8rem', display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', color: '#34d399' }}>
-            <CheckCircle2 size={16} /> 0 Faculty Double Bookings
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', color: '#34d399' }}>
-            <CheckCircle2 size={16} /> 0 Room / Lab Collisions
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', color: '#34d399' }}>
-            <CheckCircle2 size={16} /> 0 Student Class Overlaps
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', color: '#34d399' }}>
-            <CheckCircle2 size={16} /> Continuous 2-Hour Practical Lab Integrity Preserved
-          </div>
-        </div>
-      )}
-    </div>
+    </section>
   );
 };

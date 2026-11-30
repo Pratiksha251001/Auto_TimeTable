@@ -1,0 +1,478 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Calendar,
+  Check,
+  Play,
+  Upload
+} from 'lucide-react';
+import { ClassGroup, GenerationResult } from '../types/timetable';
+import {
+  AcademicYearKey,
+  YEAR_CATEGORIES,
+  classifyClassYear,
+  normalizeDepartmentCode
+} from '../utils/yearClassifier';
+
+interface HomeScreenProps {
+  classGroups: ClassGroup[];
+  facultyCount: number;
+  roomCount: number;
+  generationResult: GenerationResult | null;
+  onGetStarted: () => void;
+  onSelectYearAndStart: (year: AcademicYearKey) => void;
+  onOpenYearDirectory: () => void;
+  onOpenUpload: () => void;
+}
+
+export const HomeScreen: React.FC<HomeScreenProps> = ({
+  classGroups,
+  facultyCount,
+  roomCount,
+  generationResult,
+  onGetStarted,
+  onSelectYearAndStart,
+  onOpenYearDirectory,
+  onOpenUpload
+}) => {
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Analog clock angles
+  const seconds = now.getSeconds();
+  const minutes = now.getMinutes();
+  const hours = now.getHours() % 12;
+
+  const secondAngle = seconds * 6;
+  const minuteAngle = minutes * 6 + seconds * 0.1;
+  const hourAngle = hours * 30 + minutes * 0.5;
+
+  const formattedTime = useMemo(() => {
+    return now.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true
+    });
+  }, [now]);
+
+  const formattedDate = useMemo(() => {
+    return now.toLocaleDateString('en-US', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    });
+  }, [now]);
+
+  const departmentCount = useMemo(() => {
+    return new Set(classGroups.map(c => normalizeDepartmentCode(c.department))).size;
+  }, [classGroups]);
+
+  const yearCounts = useMemo(() => {
+    const counts: Record<Exclude<AcademicYearKey, 'ALL'>, number> = {
+      FY: 0,
+      SY: 0,
+      TY: 0,
+      BE: 0,
+      OTHER: 0
+    };
+    for (const c of classGroups) {
+      counts[classifyClassYear(c.name)] += 1;
+    }
+    return counts;
+  }, [classGroups]);
+
+  const conflictCount = generationResult?.hardConflictsCount ?? 0;
+
+  return (
+    <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8">
+      {/* Hero Section (Reference-inspired 2-column split) */}
+      <section className="grid grid-cols-1 items-center gap-12 py-12 lg:grid-cols-12 lg:gap-10 lg:py-16">
+        {/* Left Column: Headline, Value Proposition, Checklist, Primary CTA */}
+        <div className="lg:col-span-6">
+          <p className="text-xs font-semibold tracking-wide text-[#0077B6] dark:text-[#38B6FF]">
+            Smart Academic Time Management
+          </p>
+
+          <h1
+            className="mt-3 font-['Outfit'] font-extrabold tracking-tight text-[#090A0F] dark:text-[#F5F7FA]"
+            style={{ fontSize: 'clamp(2.5rem, 4.6vw, 3.85rem)', lineHeight: 1.06 }}
+          >
+            Automatic
+            <span className="mt-1 block text-[#0077B6] dark:text-[#38B6FF]">
+              Timetable Generator
+            </span>
+          </h1>
+
+          {/* Hand-drawn style underline stroke matching reference image */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 280 14"
+            className="mt-2 h-3.5 w-60 max-w-full"
+            fill="none"
+          >
+            <path
+              d="M3 10.5C68 3.5 182 2.2 276 8.5"
+              className="stroke-[#0077B6] dark:stroke-[#38B6FF]"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+            />
+            <path
+              d="M150 11.5C192 9.5 232 9.2 262 11"
+              className="stroke-[#D8116D] dark:stroke-[#FF1F8E]"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+            />
+          </svg>
+
+          <p className="mt-5 max-w-xl text-base leading-relaxed text-[#4F5969] dark:text-[#8D95A5] sm:text-lg">
+            Generate conflict-free college schedules by department, academic year, and class —
+            instantly, with just one click.
+          </p>
+
+          {/* 3-Point Checklist matching reference layout */}
+          <ul className="mt-7 space-y-3.5">
+            {[
+              {
+                title: 'Real-Time & Conflict-Free',
+                detail: 'Eliminates faculty double-bookings, room clashes, and split lab sessions.'
+              },
+              {
+                title: 'Simple & Categorized by Year',
+                detail: 'Filter effortlessly from Department → 1st–4th Year → Class, Faculty, or Room.'
+              },
+              {
+                title: 'Built for Departments & Students',
+                detail: 'Import Excel sheets and export clean weekly timetables to Excel or PDF.'
+              }
+            ].map(item => (
+              <li key={item.title} className="flex items-start gap-3">
+                <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#0077B6] text-white dark:bg-[#38B6FF] dark:text-[#030305]">
+                  <Check size={12} strokeWidth={3} />
+                </span>
+                <div className="text-sm leading-snug">
+                  <span className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                    {item.title}
+                  </span>
+                  <span className="text-[#4F5969] dark:text-[#8D95A5]"> — {item.detail}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* Primary CTA + Quiet Secondary Actions */}
+          <div className="mt-9 flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={onGetStarted}
+              className="inline-flex h-12 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-full bg-[#0077B6] px-7 text-sm font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+            >
+              <Play size={15} className="fill-current" />
+              <span>Get Started</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenYearDirectory}
+              className="inline-flex h-12 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[#D2DAE6] bg-white px-5 text-sm font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+            >
+              <span>Browse by Year</span>
+              <ArrowRight size={15} />
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex h-12 shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-sm font-medium text-[#4F5969] transition-colors hover:text-[#D8116D] dark:text-[#8D95A5] dark:hover:text-[#FF3399]"
+            >
+              <Upload size={15} />
+              <span>Import Excel</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right Column: Live Analog Clock + Real-Time Digital Display & Academic Desk Scene */}
+        <div className="lg:col-span-6">
+          <div className="relative overflow-hidden rounded-2xl border border-[#D2DAE6] bg-white p-6 shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none sm:p-8">
+            <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-12">
+              {/* Live Analog Wall Clock */}
+              <div className="flex flex-col items-center sm:col-span-5">
+                <svg
+                  viewBox="0 0 220 220"
+                  className="h-48 w-48 sm:h-52 sm:w-52"
+                  role="img"
+                  aria-label={`Analog clock showing ${formattedTime}`}
+                >
+                  {/* Outer Rim */}
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="102"
+                    className="fill-[#F3F6FA] stroke-[#090A0F] dark:fill-[#050608] dark:stroke-[#282E40]"
+                    strokeWidth="10"
+                  />
+                  {/* Inner Dial */}
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="92"
+                    className="fill-white stroke-[#D2DAE6] dark:fill-[#0D1017] dark:stroke-[#1D202B]"
+                    strokeWidth="1.5"
+                  />
+
+                  {/* Hour Markers & Numbers */}
+                  {Array.from({ length: 12 }, (_, idx) => {
+                    const num = idx + 1;
+                    const rad = ((num * 30 - 90) * Math.PI) / 180;
+                    const tx = 110 + Math.cos(rad) * 72;
+                    const ty = 110 + Math.sin(rad) * 72;
+                    const mx1 = 110 + Math.cos(rad) * 86;
+                    const my1 = 110 + Math.sin(rad) * 86;
+                    const mx2 = 110 + Math.cos(rad) * 90;
+                    const my2 = 110 + Math.sin(rad) * 90;
+                    return (
+                      <g key={num}>
+                        <line
+                          x1={mx1}
+                          y1={my1}
+                          x2={mx2}
+                          y2={my2}
+                          className="stroke-[#0077B6] dark:stroke-[#38B6FF]"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        />
+                        <text
+                          x={tx}
+                          y={ty}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="fill-[#090A0F] font-['Outfit'] text-[15px] font-bold dark:fill-[#F5F7FA]"
+                        >
+                          {num}
+                        </text>
+                      </g>
+                    );
+                  })}
+
+                  {/* Hour Hand */}
+                  <line
+                    x1="110"
+                    y1="110"
+                    x2="110"
+                    y2="62"
+                    transform={`rotate(${hourAngle} 110 110)`}
+                    className="stroke-[#090A0F] dark:stroke-[#F5F7FA]"
+                    strokeWidth="5.5"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Minute Hand */}
+                  <line
+                    x1="110"
+                    y1="110"
+                    x2="110"
+                    y2="46"
+                    transform={`rotate(${minuteAngle} 110 110)`}
+                    className="stroke-[#0077B6] dark:stroke-[#38B6FF]"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Second Hand (Neon Rose) */}
+                  <line
+                    x1="110"
+                    y1="126"
+                    x2="110"
+                    y2="40"
+                    transform={`rotate(${secondAngle} 110 110)`}
+                    className="stroke-[#D8116D] dark:stroke-[#FF1F8E]"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+
+                  {/* Center Pin */}
+                  <circle
+                    cx="110"
+                    cy="110"
+                    r="5.5"
+                    className="fill-[#D8116D] dark:fill-[#FF1F8E]"
+                  />
+                </svg>
+
+                {/* Stacked Learn / Plan / Achieve Academic Books Motif */}
+                <div className="mt-5 w-44 space-y-1.5" aria-hidden="true">
+                  <div className="flex h-7 items-center justify-center rounded-md bg-[#0077B6] text-[11px] font-semibold tracking-wide text-white dark:bg-[#38B6FF] dark:text-[#030305]">
+                    Learn
+                  </div>
+                  <div className="mx-1.5 flex h-7 items-center justify-center rounded-md bg-[#D8116D] text-[11px] font-semibold tracking-wide text-white dark:bg-[#FF1F8E] dark:text-white">
+                    Plan
+                  </div>
+                  <div className="flex h-7 items-center justify-center rounded-md border border-[#D2DAE6] bg-[#EDF1F7] text-[11px] font-semibold tracking-wide text-[#090A0F] dark:border-[#282E40] dark:bg-[#12151F] dark:text-[#F5F7FA]">
+                    Achieve
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Digital Display Frame (Laptop Screen Motif from Reference) */}
+              <div className="sm:col-span-7">
+                <div className="overflow-hidden rounded-xl border border-[#D2DAE6] bg-[#F5F7FB] dark:border-[#242938] dark:bg-[#050608]">
+                  {/* Window Top Bar */}
+                  <div className="flex items-center justify-between border-b border-[#D2DAE6] bg-[#EDF1F7] px-3.5 py-2.5 dark:border-[#1D202B] dark:bg-[#0D1017]">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0077B6] dark:text-[#38B6FF]">
+                      <Calendar size={14} />
+                      <span>Current Time</span>
+                    </div>
+                    <span className="font-mono text-[11px] text-[#4F5969] dark:text-[#8D95A5]">
+                      Live Sync
+                    </span>
+                  </div>
+
+                  {/* Live Digital Clock Readout */}
+                  <div className="px-5 py-6 text-center">
+                    <div className="font-mono text-3xl font-bold tracking-tight text-[#090A0F] tabular-nums dark:text-[#F5F7FA] sm:text-4xl">
+                      {formattedTime}
+                    </div>
+                    <div className="mt-2 text-xs font-medium text-[#4F5969] dark:text-[#8D95A5]">
+                      {formattedDate}
+                    </div>
+                  </div>
+
+                  {/* Real Schedule Readiness Summary */}
+                  <div className="grid grid-cols-3 divide-x divide-[#D2DAE6] border-t border-[#D2DAE6] bg-white text-center dark:divide-[#1D202B] dark:border-[#1D202B] dark:bg-[#0A0B0F]">
+                    <div className="px-2 py-3">
+                      <div className="font-mono text-base font-bold text-[#0077B6] tabular-nums dark:text-[#38B6FF]">
+                        {departmentCount}
+                      </div>
+                      <div className="text-[11px] text-[#4F5969] dark:text-[#8D95A5]">Depts</div>
+                    </div>
+                    <div className="px-2 py-3">
+                      <div className="font-mono text-base font-bold text-[#090A0F] tabular-nums dark:text-[#F5F7FA]">
+                        {classGroups.length}
+                      </div>
+                      <div className="text-[11px] text-[#4F5969] dark:text-[#8D95A5]">Classes</div>
+                    </div>
+                    <div className="px-2 py-3">
+                      <div
+                        className={`font-mono text-base font-bold tabular-nums ${
+                          !generationResult || conflictCount === 0
+                            ? 'text-[#0077B6] dark:text-[#38B6FF]'
+                            : 'text-[#D8116D] dark:text-[#FF1F8E]'
+                        }`}
+                      >
+                        {generationResult ? conflictCount : 'Ready'}
+                      </div>
+                      <div className="text-[11px] text-[#4F5969] dark:text-[#8D95A5]">
+                        {generationResult ? 'Conflicts' : 'Status'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Year Shortcuts directly inside the right card */}
+                <div className="mt-4">
+                  <div className="mb-2 flex items-center justify-between text-xs text-[#4F5969] dark:text-[#8D95A5]">
+                    <span>Jump straight to an academic year</span>
+                    <span className="font-mono tabular-nums">{facultyCount} Staff · {roomCount} Rooms</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {YEAR_CATEGORIES.filter(y => y.key !== 'OTHER').map(year => (
+                      <button
+                        key={year.key}
+                        type="button"
+                        onClick={() => onSelectYearAndStart(year.key)}
+                        className="group flex items-center justify-between rounded-lg border border-[#D2DAE6] bg-[#F5F7FB] px-3 py-2.5 text-left transition-colors hover:border-[#0077B6] hover:bg-white dark:border-[#1D202B] dark:bg-[#050608] dark:hover:border-[#38B6FF] dark:hover:bg-[#11131C]"
+                      >
+                        <div>
+                          <div className="text-xs font-semibold text-[#090A0F] group-hover:text-[#0077B6] dark:text-[#F5F7FA] dark:group-hover:text-[#38B6FF]">
+                            {year.label}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                            {yearCounts[year.key]} classes
+                          </div>
+                        </div>
+                        <ArrowRight
+                          size={14}
+                          className="text-[#8D95A5] transition-transform group-hover:translate-x-0.5 group-hover:text-[#D8116D] dark:group-hover:text-[#FF3399]"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* How It Works: Clean 3-Step Numbered Editorial Section */}
+      <section className="border-t border-[#D2DAE6] py-12 dark:border-[#1D202B]">
+        <div className="mb-8 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+          <div>
+            <h2 className="font-['Outfit'] text-2xl font-bold tracking-tight text-[#090A0F] dark:text-[#F5F7FA]">
+              How It Works
+            </h2>
+            <p className="mt-1 text-sm text-[#4F5969] dark:text-[#8D95A5]">
+              Three direct steps from raw faculty workload sheets to a verified weekly schedule.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGetStarted}
+            className="inline-flex items-center gap-1.5 self-start text-xs font-semibold text-[#0077B6] hover:underline dark:text-[#38B6FF] sm:self-auto"
+          >
+            <span>Open Timetable Workspace</span>
+            <ArrowRight size={14} />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {[
+            {
+              num: '01.',
+              title: 'Select Department & Year',
+              body: 'Every class is grouped into 1st, 2nd, 3rd, and 4th Year automatically. Filter by Department first, then Year, then Class.'
+            },
+            {
+              num: '02.',
+              title: 'Generate Conflict-Free Slots',
+              body: 'The scheduler assigns lectures and continuous 2-hour practical batches without faculty double-bookings or lab collisions.'
+            },
+            {
+              num: '03.',
+              title: 'Inspect & Export Instantly',
+              body: 'Switch between Class, Faculty, Room, or Master views and download clean Excel workbooks or ready-to-print PDF sheets.'
+            }
+          ].map(step => (
+            <div
+              key={step.num}
+              className="rounded-xl border border-[#D2DAE6] bg-white p-6 shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none"
+            >
+              <div className="font-mono text-sm font-semibold text-[#D8116D] dark:text-[#FF3399]">
+                {step.num}
+              </div>
+              <h3 className="mt-2 font-['Outfit'] text-lg font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                {step.title}
+              </h3>
+              <p className="mt-2 text-sm leading-relaxed text-[#4F5969] dark:text-[#8D95A5]">
+                {step.body}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Quiet Footer */}
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[#D2DAE6] py-6 text-xs text-[#4F5969] dark:border-[#1D202B] dark:text-[#8D95A5]">
+        <span className="font-['Outfit'] font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+          Timetable Studio
+        </span>
+        <span>Conflict-Free Academic Scheduling · Department, Year &amp; Class View</span>
+      </footer>
+    </div>
+  );
+};

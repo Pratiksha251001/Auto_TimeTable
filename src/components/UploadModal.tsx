@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { X, UploadCloud, FileCheck, AlertCircle } from 'lucide-react';
-import { parseExcelFile, ParsedDataset } from '../utils/excelParser';
+import { AlertCircle, UploadCloud, X } from 'lucide-react';
+import { ParsedDataset, parseExcelFile } from '../utils/excelParser';
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -20,8 +20,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   if (!isOpen) return null;
 
   const processFile = async (file: File) => {
-    if (!file.name.endsWith('.xlsx') && !file.name.endsWith('.xls') && !file.name.endsWith('.csv')) {
-      setErrorMsg('Please upload a valid Excel file (.xlsx, .xls, .csv)');
+    if (
+      !file.name.endsWith('.xlsx') &&
+      !file.name.endsWith('.xls') &&
+      !file.name.endsWith('.csv')
+    ) {
+      setErrorMsg('Please upload a valid Excel or CSV file (.xlsx, .xls, .csv).');
       return;
     }
 
@@ -31,13 +35,14 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     try {
       const parsedData = await parseExcelFile(file);
       if (parsedData.allocations.length === 0) {
-        setErrorMsg('Could not find staff workload rows in the uploaded Excel file.');
+        setErrorMsg('No staff workload rows were found in the uploaded file.');
       } else {
         onDataLoaded(parsedData);
         onClose();
       }
-    } catch (err: any) {
-      setErrorMsg(`Error parsing Excel file: ${err.message || err}`);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      setErrorMsg(`Could not parse file: ${message}`);
     } finally {
       setIsLoading(false);
     }
@@ -51,66 +56,87 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     }
   };
 
+  const openFilePicker = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.xlsx,.xls,.csv';
+    input.onchange = e => {
+      const target = e.target as HTMLInputElement;
+      if (target.files && target.files.length > 0) {
+        processFile(target.files[0]);
+      }
+    };
+    input.click();
+  };
+
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="upload-modal-title"
+    >
       <div
-        className="glass-panel"
-        style={{ width: '100%', maxWidth: '520px', padding: '1.8rem', position: 'relative' }}
+        className="w-full max-w-md rounded-xl border border-[#E2E6EF] bg-white p-6 shadow-2xl dark:border-[#1D202B] dark:bg-[#0A0B0F]"
         onClick={e => e.stopPropagation()}
       >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.2rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-            <UploadCloud color="var(--accent-secondary)" size={24} />
-            <h2 style={{ fontSize: '1.2rem', fontWeight: '700' }}>Import Staff & Subject Excel</h2>
-          </div>
-          <button onClick={onClose} style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-            <X size={20} />
+        <div className="mb-5 flex items-center justify-between border-b border-[#E2E6EF] pb-4 dark:border-[#1D202B]">
+          <h2
+            id="upload-modal-title"
+            className="text-lg font-semibold text-[#090A0F] dark:text-[#F5F7FA]"
+          >
+            Import Timetable Sheet
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close import dialog"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#5B6475] transition-colors hover:bg-[#F2F4F8] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:bg-[#12141C] dark:hover:text-[#F5F7FA]"
+          >
+            <X size={18} />
           </button>
         </div>
 
-        {/* Dropzone */}
-        <div
-          onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
+        <button
+          type="button"
+          onDragOver={e => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          style={{
-            border: isDragging ? '2px dashed var(--accent-primary)' : '2px dashed var(--border-glow)',
-            borderRadius: 'var(--radius-md)',
-            padding: '2.5rem 1.5rem',
-            textAlign: 'center',
-            background: isDragging ? 'rgba(99, 102, 241, 0.15)' : 'rgba(255, 255, 255, 0.02)',
-            cursor: 'pointer',
-            transition: 'all 0.2s ease'
-          }}
-          onClick={() => {
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.accept = '.xlsx, .xls, .csv';
-            input.onchange = (e: any) => {
-              if (e.target.files && e.target.files.length > 0) {
-                processFile(e.target.files[0]);
-              }
-            };
-            input.click();
-          }}
+          onClick={openFilePicker}
+          className={`flex w-full flex-col items-center justify-center rounded-xl border border-dashed px-6 py-10 text-center transition-colors ${
+            isDragging
+              ? 'border-[#0077B6] bg-[#0077B6]/10 dark:border-[#38B6FF] dark:bg-[#38B6FF]/10'
+              : 'border-[#CBD2E0] bg-[#FAFAFC] hover:border-[#0077B6] dark:border-[#282C3B] dark:bg-[#030305] dark:hover:border-[#38B6FF]'
+          }`}
         >
-          <UploadCloud size={44} color="var(--accent-secondary)" style={{ margin: '0 auto 0.8rem auto' }} />
-          <h4 style={{ fontSize: '1rem', fontWeight: '600', marginBottom: '0.3rem' }}>
-            {isLoading ? 'Processing Excel File...' : 'Drag & drop Excel file here'}
-          </h4>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Supports standard college timetable sheets (.xlsx) containing Staff names, Subjects, Classes, Classrooms & Labs.
-          </p>
-        </div>
+          <UploadCloud size={36} className="mb-3 text-[#0077B6] dark:text-[#38B6FF]" />
+          <span className="text-sm font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+            {isLoading ? 'Reading workbook...' : 'Drop Excel or CSV file here, or click to browse'}
+          </span>
+          <span className="mt-1.5 text-xs text-[#5B6475] dark:text-[#8D95A5]">
+            Classes are automatically categorized into 1st, 2nd, 3rd, and 4th Year.
+          </span>
+        </button>
 
         {errorMsg && (
-          <div style={{ marginTop: '1rem', padding: '0.6rem', borderRadius: 'var(--radius-sm)', background: 'rgba(244, 63, 94, 0.15)', color: '#fda4af', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-            <AlertCircle size={16} /> {errorMsg}
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-[#D8116D]/40 bg-[#D8116D]/10 px-3 py-2.5 text-xs text-[#D8116D] dark:border-[#FF1F8E]/40 dark:bg-[#FF1F8E]/10 dark:text-[#FF3399]">
+            <AlertCircle size={15} className="mt-0.5 shrink-0" />
+            <span>{errorMsg}</span>
           </div>
         )}
 
-        <div style={{ marginTop: '1.2rem', display: 'flex', justifyContent: 'flex-end' }}>
-          <button className="btn-secondary" onClick={onClose}>Close</button>
+        <div className="mt-5 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-lg border border-[#E2E6EF] bg-[#FAFAFC] px-4 text-xs font-medium text-[#5B6475] hover:text-[#090A0F] dark:border-[#1D202B] dark:bg-[#030305] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]"
+          >
+            Close
+          </button>
         </div>
       </div>
     </div>

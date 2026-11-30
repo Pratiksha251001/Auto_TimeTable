@@ -1,378 +1,1143 @@
-import React, { useState } from 'react';
-import { Calendar, User, Building, LayoutGrid, Clock, AlertTriangle, ShieldCheck } from 'lucide-react';
-import { ScheduleEntry, ConstraintSettings, ClassGroup, Faculty, Room, ConflictItem } from '../types/timetable';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bookmark,
+  Check,
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  RefreshCw,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X
+} from 'lucide-react';
+import {
+  ClassGroup,
+  ConflictItem,
+  ConstraintSettings,
+  Faculty,
+  GenerationResult,
+  Room,
+  ScheduleEntry
+} from '../types/timetable';
 import { getStandardTimeSlots } from '../utils/aiSolver';
+import {
+  exportCurrentViewToExcel,
+  exportElementToPDF,
+  exportElementToPNG
+} from '../utils/exportUtils';
+import {
+  AcademicYearKey,
+  YEAR_CATEGORIES,
+  classifyClassYear,
+  getDepartmentLabel,
+  getYearMeta,
+  normalizeDepartmentCode
+} from '../utils/yearClassifier';
+
+export interface SavedTimetableRecord {
+  id: string;
+  name: string;
+  savedAt: string;
+  result: GenerationResult;
+  settings: ConstraintSettings;
+}
 
 interface TimetableGridProps {
-  schedule: ScheduleEntry[];
+  generationResult: GenerationResult | null;
+  isGenerating: boolean;
+  onGenerate: () => void;
   settings: ConstraintSettings;
   classGroups: ClassGroup[];
   faculty: Faculty[];
   rooms: Room[];
-  conflicts: ConflictItem[];
-  onManualSlotMove?: (entryId: string, newDay: string, newPeriod: number) => void;
+  selectedDept: string;
+  onSelectDept: (dept: string) => void;
+  selectedYear: AcademicYearKey;
+  onSelectYear: (year: AcademicYearKey) => void;
+  selectedClass: string;
+  onSelectClass: (className: string) => void;
+  savedTimetables: SavedTimetableRecord[];
+  onSaveTimetable: (label: string) => void;
+  onLoadSavedTimetable: (record: SavedTimetableRecord) => void;
+  onDeleteSavedTimetable: (id: string) => void;
+  onOpenSettings: () => void;
+  onOpenUpload: () => void;
+  onExportAllExcel: () => void;
+  onOpenAudit: () => void;
 }
 
 type ViewMode = 'class' | 'faculty' | 'room' | 'master';
+type SessionFilter = 'all' | 'lecture' | 'practical';
 
 export const TimetableGrid: React.FC<TimetableGridProps> = ({
-  schedule,
+  generationResult,
+  isGenerating,
+  onGenerate,
   settings,
   classGroups,
   faculty,
   rooms,
-  conflicts
+  selectedDept,
+  onSelectDept,
+  selectedYear,
+  onSelectYear,
+  selectedClass,
+  onSelectClass,
+  savedTimetables,
+  onSaveTimetable,
+  onLoadSavedTimetable,
+  onDeleteSavedTimetable,
+  onOpenSettings,
+  onOpenUpload,
+  onExportAllExcel,
+  onOpenAudit
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('class');
-  const [selectedClass, setSelectedClass] = useState<string>(classGroups[0]?.name || '');
   const [selectedFaculty, setSelectedFaculty] = useState<string>(faculty[0]?.name || '');
   const [selectedRoom, setSelectedRoom] = useState<string>(rooms[0]?.roomNo || '');
-  const [selectedDept, setSelectedDept] = useState<string>('ALL');
+  const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [showDownloadMenu, setShowDownloadMenu] = useState<boolean>(false);
+  const [showSavedMenu, setShowSavedMenu] = useState<boolean>(false);
+  const [justSaved, setJustSaved] = useState<boolean>(false);
+
+  const downloadMenuRef = useRef<HTMLDivElement>(null);
+  const savedMenuRef = useRef<HTMLDivElement>(null);
+
+  const schedule = generationResult?.schedule || [];
+  const conflicts = generationResult?.conflicts || [];
+  const hasGenerated = generationResult !== null;
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (downloadMenuRef.current && !downloadMenuRef.current.contains(event.target as Node)) {
+        setShowDownloadMenu(false);
+      }
+      if (savedMenuRef.current && !savedMenuRef.current.contains(event.target as Node)) {
+        setShowSavedMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   const days = settings.workingDays;
-  const timeSlots = getStandardTimeSlots(settings);
-  const periods = Array.from({ length: settings.periodsPerDay }, (_, i) => i + 1);
+  const timeSlots = useMemo(() => getStandardTimeSlots(settings), [settings]);
+  const periods = useMemo(
+    () => Array.from({ length: settings.periodsPerDay }, (_, i) => i + 1),
+    [settings.periodsPerDay]
+  );
 
-  // Sync state if selections change
-  React.useEffect(() => {
-    if (!selectedClass && classGroups.length > 0) setSelectedClass(classGroups[0].name);
-    if (!selectedFaculty && faculty.length > 0) setSelectedFaculty(faculty[0].name);
-    if (!selectedRoom && rooms.length > 0) setSelectedRoom(rooms[0].roomNo);
-  }, [classGroups, faculty, rooms]);
+  // Step 1: Departments
+  const departments = useMemo(() => {
+    const set = new Set<string>();
+    classGroups.forEach(c => set.add(normalizeDepartmentCode(c.department)));
+    faculty.forEach(f => set.add(normalizeDepartmentCode(f.department)));
+    return Array.from(set).filter(Boolean).sort();
+  }, [classGroups, faculty]);
 
-  // Conflict lookup helper
-  const getSlotConflict = (day: string, periodIndex: number, filterVal: string) => {
-    return conflicts.find(c => {
-      const matchSlot = c.affectedEntries.some(e => e.day === day && e.periodIndex === periodIndex);
-      if (!matchSlot) return false;
+  // Step 2: Year counts scoped to selected Department
+  const yearCounts = useMemo(() => {
+    const counts: Record<AcademicYearKey, number> = {
+      ALL: 0,
+      FY: 0,
+      SY: 0,
+      TY: 0,
+      BE: 0,
+      OTHER: 0
+    };
+    for (const c of classGroups) {
+      if (selectedDept !== 'ALL' && normalizeDepartmentCode(c.department) !== selectedDept) {
+        continue;
+      }
+      counts.ALL += 1;
+      counts[classifyClassYear(c.name)] += 1;
+    }
+    return counts;
+  }, [classGroups, selectedDept]);
 
-      if (viewMode === 'class') return c.affectedEntries.some(e => e.className === filterVal);
-      if (viewMode === 'faculty') return c.affectedEntries.some(e => e.facultyName === filterVal);
-      if (viewMode === 'room') return c.affectedEntries.some(e => e.roomNo === filterVal);
+  useEffect(() => {
+    if (selectedYear !== 'ALL' && yearCounts[selectedYear] === 0) {
+      onSelectYear('ALL');
+    }
+  }, [selectedDept, selectedYear, yearCounts, onSelectYear]);
+
+  // Step 3: Classes filtered by Department -> Year
+  const filteredClasses = useMemo(() => {
+    return classGroups.filter(c => {
+      if (selectedDept !== 'ALL' && normalizeDepartmentCode(c.department) !== selectedDept) {
+        return false;
+      }
+      if (selectedYear !== 'ALL' && classifyClassYear(c.name) !== selectedYear) {
+        return false;
+      }
       return true;
     });
+  }, [classGroups, selectedDept, selectedYear]);
+
+  const classesGroupedByYear = useMemo(() => {
+    return YEAR_CATEGORIES.map(meta => ({
+      meta,
+      items: filteredClasses.filter(c => classifyClassYear(c.name) === meta.key)
+    })).filter(group => group.items.length > 0);
+  }, [filteredClasses]);
+
+  const filteredFaculty = useMemo(() => {
+    return faculty.filter(f => {
+      if (selectedDept !== 'ALL' && normalizeDepartmentCode(f.department) !== selectedDept) {
+        return false;
+      }
+      return true;
+    });
+  }, [faculty, selectedDept]);
+
+  const filteredRooms = useMemo(() => {
+    return rooms.filter(r => {
+      if (!r.roomNo || (!r.name && r.type === 'lab' && !r.department)) return false;
+      if (selectedDept !== 'ALL' && normalizeDepartmentCode(r.department) !== selectedDept) {
+        return false;
+      }
+      return true;
+    });
+  }, [rooms, selectedDept]);
+
+  useEffect(() => {
+    if (filteredClasses.length > 0 && !filteredClasses.some(c => c.name === selectedClass)) {
+      onSelectClass(filteredClasses[0].name);
+    }
+  }, [filteredClasses, selectedClass, onSelectClass]);
+
+  useEffect(() => {
+    if (filteredFaculty.length > 0 && !filteredFaculty.some(f => f.name === selectedFaculty)) {
+      setSelectedFaculty(filteredFaculty[0].name);
+    }
+  }, [filteredFaculty, selectedFaculty]);
+
+  useEffect(() => {
+    if (filteredRooms.length > 0 && !filteredRooms.some(r => r.roomNo === selectedRoom)) {
+      setSelectedRoom(filteredRooms[0].roomNo);
+    }
+  }, [filteredRooms, selectedRoom]);
+
+  const visibleScheduleEntries = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+
+    return schedule.filter(entry => {
+      if (viewMode === 'class') {
+        if (entry.className !== selectedClass) return false;
+      } else if (viewMode === 'faculty') {
+        if (entry.facultyName !== selectedFaculty) return false;
+        if (selectedYear !== 'ALL' && classifyClassYear(entry.className) !== selectedYear) {
+          return false;
+        }
+      } else if (viewMode === 'room') {
+        if (entry.roomNo !== selectedRoom) return false;
+        if (selectedYear !== 'ALL' && classifyClassYear(entry.className) !== selectedYear) {
+          return false;
+        }
+      } else if (viewMode === 'master') {
+        if (
+          selectedDept !== 'ALL' &&
+          normalizeDepartmentCode(entry.department) !== selectedDept
+        ) {
+          return false;
+        }
+        if (selectedYear !== 'ALL' && classifyClassYear(entry.className) !== selectedYear) {
+          return false;
+        }
+      }
+
+      if (sessionFilter !== 'all' && entry.sessionType !== sessionFilter) return false;
+
+      if (q) {
+        const match =
+          entry.subjectName.toLowerCase().includes(q) ||
+          entry.facultyName.toLowerCase().includes(q) ||
+          entry.roomNo.toLowerCase().includes(q) ||
+          entry.className.toLowerCase().includes(q) ||
+          (entry.batchName && entry.batchName.toLowerCase().includes(q));
+        if (!match) return false;
+      }
+
+      return true;
+    });
+  }, [
+    schedule,
+    viewMode,
+    selectedClass,
+    selectedFaculty,
+    selectedRoom,
+    selectedYear,
+    selectedDept,
+    sessionFilter,
+    searchQuery
+  ]);
+
+  const entriesBySlot = useMemo(() => {
+    const map = new Map<string, ScheduleEntry[]>();
+    for (const entry of visibleScheduleEntries) {
+      const key = `${entry.day}-${entry.periodIndex}`;
+      const list = map.get(key);
+      if (list) list.push(entry);
+      else map.set(key, [entry]);
+    }
+    return map;
+  }, [visibleScheduleEntries]);
+
+  const conflictMapByEntryId = useMemo(() => {
+    const map = new Map<string, ConflictItem>();
+    for (const c of conflicts) {
+      for (const e of c.affectedEntries) {
+        map.set(e.id, c);
+      }
+    }
+    return map;
+  }, [conflicts]);
+
+  const summaryCounts = useMemo(() => {
+    let lectures = 0;
+    let labs = 0;
+    for (const e of visibleScheduleEntries) {
+      if (e.sessionType === 'practical') labs += 1;
+      else lectures += 1;
+    }
+    return { lectures, labs };
+  }, [visibleScheduleEntries]);
+
+  const hardConflictsCount = useMemo(
+    () => conflicts.filter(c => c.severity === 'hard').length,
+    [conflicts]
+  );
+
+  const activeClassObj = useMemo(
+    () => classGroups.find(c => c.name === selectedClass),
+    [classGroups, selectedClass]
+  );
+
+  const hasActiveFilters =
+    selectedDept !== 'ALL' ||
+    selectedYear !== 'ALL' ||
+    sessionFilter !== 'all' ||
+    searchQuery.trim() !== '';
+
+  const resetFilters = () => {
+    onSelectDept('ALL');
+    onSelectYear('ALL');
+    setSessionFilter('all');
+    setSearchQuery('');
   };
 
-  // Helper to render single cell content
-  const renderCellContent = (day: string, periodIndex: number) => {
-    if (periodIndex === settings.lunchBreakPeriod) {
-      return (
-        <div style={{
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: 'rgba(245, 158, 11, 0.08)',
-          borderRadius: 'var(--radius-sm)',
-          border: '1px dashed rgba(245, 158, 11, 0.3)',
-          color: '#fcd34d',
-          fontWeight: '600',
-          fontSize: '0.78rem'
-        }}>
-          ☕ LUNCH BREAK
-        </div>
-      );
+  const activeTitle = useMemo(() => {
+    if (viewMode === 'class') return selectedClass || 'No Class Selected';
+    if (viewMode === 'faculty') return selectedFaculty || 'No Faculty Selected';
+    if (viewMode === 'room') return `Room ${selectedRoom}`;
+    return 'Master Timetable';
+  }, [viewMode, selectedClass, selectedFaculty, selectedRoom]);
+
+  const activeSubtitle = useMemo(() => {
+    const parts: string[] = [];
+    if (viewMode === 'class' && activeClassObj) {
+      parts.push(getDepartmentLabel(activeClassObj.department));
+      parts.push(getYearMeta(classifyClassYear(activeClassObj.name)).label);
+    } else {
+      if (selectedDept !== 'ALL') parts.push(getDepartmentLabel(selectedDept));
+      if (selectedYear !== 'ALL') parts.push(getYearMeta(selectedYear).label);
+      if (parts.length === 0) parts.push('All Departments & Years');
     }
+    return parts.join(' · ');
+  }, [viewMode, activeClassObj, selectedDept, selectedYear]);
 
-    let entries: ScheduleEntry[] = [];
-
-    if (viewMode === 'class') {
-      entries = schedule.filter(s => s.day === day && s.periodIndex === periodIndex && s.className === selectedClass);
-    } else if (viewMode === 'faculty') {
-      entries = schedule.filter(s => s.day === day && s.periodIndex === periodIndex && s.facultyName === selectedFaculty);
-    } else if (viewMode === 'room') {
-      entries = schedule.filter(s => s.day === day && s.periodIndex === periodIndex && s.roomNo === selectedRoom);
-    } else if (viewMode === 'master') {
-      entries = schedule.filter(s => 
-        s.day === day && 
-        s.periodIndex === periodIndex && 
-        (selectedDept === 'ALL' || s.department === selectedDept)
-      );
-    }
-
-    if (entries.length === 0) {
-      return (
-        <div style={{ height: '100%', minHeight: '60px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
-          Free Slot
-        </div>
-      );
-    }
-
-    const conflict = getSlotConflict(day, periodIndex, viewMode === 'class' ? selectedClass : viewMode === 'faculty' ? selectedFaculty : selectedRoom);
-
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', height: '100%' }}>
-        {entries.map(e => (
-          <div
-            key={e.id}
-            className="glass-card"
-            style={{
-              padding: '0.5rem',
-              borderRadius: 'var(--radius-sm)',
-              borderLeft: e.sessionType === 'practical' ? '4px solid #10b981' : '4px solid #6366f1',
-              background: conflict ? 'rgba(244, 63, 94, 0.2)' : e.sessionType === 'practical' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(99, 102, 241, 0.12)',
-              fontSize: '0.78rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.2rem'
-            }}
-          >
-            <div style={{ fontWeight: '700', color: 'white', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ color: 'var(--accent-secondary)' }}>{e.subjectName}</span>
-              <span className={e.sessionType === 'practical' ? 'badge badge-practical' : 'badge badge-lecture'}>
-                {e.sessionType === 'practical' ? `LAB (${e.batchName})` : 'LEC'}
-              </span>
-            </div>
-
-            {viewMode !== 'class' && (
-              <div style={{ color: '#cbd5e1', fontWeight: '500' }}>🎓 {e.className}</div>
-            )}
-            {viewMode !== 'faculty' && (
-              <div style={{ color: '#94a3b8' }}>👨‍🏫 {e.facultyName}</div>
-            )}
-            {viewMode !== 'room' && (
-              <div style={{ color: 'var(--accent-purple)', fontWeight: '600' }}>📍 Room: {e.roomNo}</div>
-            )}
-
-            {conflict && (
-              <div style={{ color: '#fda4af', fontSize: '0.7rem', display: 'flex', alignItems: 'center', gap: '0.2rem', marginTop: '0.2rem' }}>
-                <AlertTriangle size={12} /> {conflict.message}
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-    );
+  const handleSaveClick = () => {
+    if (!hasGenerated) return;
+    const label = `${activeTitle} (${activeSubtitle})`;
+    onSaveTimetable(label);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 2200);
   };
 
   return (
-    <div className="glass-panel" style={{ margin: '1rem', padding: '1.4rem' }}>
-      {/* Control Bar: View Switcher & Selection Filters */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem', marginBottom: '1.2rem' }}>
-        
-        {/* Mode Buttons */}
-        <div style={{ display: 'flex', gap: '0.4rem', background: 'var(--bg-secondary)', padding: '0.3rem', borderRadius: 'var(--radius-md)' }}>
-          <button
-            className="btn-secondary"
-            style={{
-              border: 'none',
-              background: viewMode === 'class' ? 'var(--gradient-brand)' : 'transparent',
-              color: 'white',
-              fontWeight: '600'
-            }}
-            onClick={() => setViewMode('class')}
-          >
-            <Calendar size={16} /> Class View
-          </button>
+    <main className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6 lg:px-8">
+      {/* Editorial Top Summary & Actions Band */}
+      <div className="mb-6 flex flex-col justify-between gap-4 border-b border-[#D2DAE6] pb-5 dark:border-[#1D202B] lg:flex-row lg:items-end">
+        <div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+            <span>{departments.length} Departments</span>
+            <span aria-hidden="true">·</span>
+            <span>{classGroups.length} Classes</span>
+            <span aria-hidden="true">·</span>
+            <span>{faculty.length} Faculty</span>
+            <span aria-hidden="true">·</span>
+            {hasGenerated ? (
+              <button
+                type="button"
+                onClick={onOpenAudit}
+                className={`inline-flex items-center gap-1.5 font-medium transition-colors ${
+                  hardConflictsCount === 0
+                    ? 'text-[#0077B6] hover:underline dark:text-[#38B6FF]'
+                    : 'text-[#D8116D] hover:underline dark:text-[#FF3399]'
+                }`}
+              >
+                {hardConflictsCount === 0 ? (
+                  <>
+                    <CheckCircle2 size={13} />
+                    <span>Conflict-Free</span>
+                  </>
+                ) : (
+                  <>
+                    <AlertTriangle size={13} />
+                    <span>{hardConflictsCount} Conflicts</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <span className="font-medium text-[#4F5969] dark:text-[#8D95A5]">
+                Not generated yet
+              </span>
+            )}
+          </div>
 
-          <button
-            className="btn-secondary"
-            style={{
-              border: 'none',
-              background: viewMode === 'faculty' ? 'var(--gradient-brand)' : 'transparent',
-              color: 'white',
-              fontWeight: '600'
-            }}
-            onClick={() => setViewMode('faculty')}
-          >
-            <User size={16} /> Faculty View
-          </button>
-
-          <button
-            className="btn-secondary"
-            style={{
-              border: 'none',
-              background: viewMode === 'room' ? 'var(--gradient-brand)' : 'transparent',
-              color: 'white',
-              fontWeight: '600'
-            }}
-            onClick={() => setViewMode('room')}
-          >
-            <Building size={16} /> Room Occupancy
-          </button>
-
-          <button
-            className="btn-secondary"
-            style={{
-              border: 'none',
-              background: viewMode === 'master' ? 'var(--gradient-brand)' : 'transparent',
-              color: 'white',
-              fontWeight: '600'
-            }}
-            onClick={() => setViewMode('master')}
-          >
-            <LayoutGrid size={16} /> Master Matrix
-          </button>
+          <h1 className="mt-2 font-['Outfit'] text-3xl font-bold tracking-tight text-[#090A0F] dark:text-[#F5F7FA] sm:text-4xl">
+            <span className="text-[#0077B6] dark:text-[#38B6FF]">Weekly</span>{' '}
+            <span className="text-[#D8116D] dark:text-[#FF1F8E]">Schedule</span>
+          </h1>
         </div>
 
-        {/* Dynamic Selector Dropdown based on View Mode */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.8rem' }}>
-          {viewMode === 'class' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Select Class:</span>
-              <select
-                value={selectedClass}
-                onChange={e => setSelectedClass(e.target.value)}
-                style={{
-                  padding: '0.5rem 0.8rem',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-secondary)',
-                  color: 'white',
-                  fontWeight: '600',
-                  fontSize: '0.9rem'
-                }}
+        {/* Utility, Save & Download Actions */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenUpload}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-white px-3.5 text-xs font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+          >
+            <Upload size={14} />
+            <span>Import</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-white px-3.5 text-xs font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+          >
+            <SlidersHorizontal size={14} />
+            <span>Rules</span>
+          </button>
+
+          {/* Saved Timetables Library */}
+          <div className="relative" ref={savedMenuRef}>
+            <button
+              type="button"
+              onClick={() => setShowSavedMenu(prev => !prev)}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-white px-3.5 text-xs font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+            >
+              <FolderOpen size={14} />
+              <span>Saved</span>
+              {savedTimetables.length > 0 && (
+                <span className="font-mono text-[11px] text-[#0077B6] tabular-nums dark:text-[#38B6FF]">
+                  ({savedTimetables.length})
+                </span>
+              )}
+            </button>
+
+            {showSavedMenu && (
+              <div className="absolute right-0 top-12 z-30 w-72 rounded-xl border border-[#D2DAE6] bg-white p-2 shadow-xl dark:border-[#1D202B] dark:bg-[#0A0B0F]">
+                <div className="flex items-center justify-between border-b border-[#E2E8F0] px-2.5 pb-2 pt-1 dark:border-[#1D202B]">
+                  <span className="text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                    Saved Timetables
+                  </span>
+                  <span className="font-mono text-[11px] text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                    {savedTimetables.length} saved
+                  </span>
+                </div>
+
+                {savedTimetables.length === 0 ? (
+                  <p className="px-2.5 py-5 text-center text-xs text-[#4F5969] dark:text-[#8D95A5]">
+                    No saved tables yet. Generate a timetable and click Save Table.
+                  </p>
+                ) : (
+                  <div className="mt-1.5 max-h-60 space-y-1 overflow-y-auto">
+                    {savedTimetables.map(item => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors hover:bg-[#EDF1F7] dark:hover:bg-[#12141C]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onLoadSavedTimetable(item);
+                            setShowSavedMenu(false);
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="truncate text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                            {item.name}
+                          </div>
+                          <div className="mt-0.5 font-mono text-[11px] text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                            {item.savedAt} · {item.result.hardConflictsCount} conflicts
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSavedTimetable(item.id)}
+                          aria-label={`Delete saved timetable ${item.name}`}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#6B7285] hover:bg-[#D8116D]/10 hover:text-[#D8116D] dark:hover:bg-[#FF1F8E]/15 dark:hover:text-[#FF3399]"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Save Table Button */}
+          <button
+            type="button"
+            onClick={handleSaveClick}
+            disabled={!hasGenerated}
+            className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+              justSaved
+                ? 'border-[#0077B6] bg-[#0077B6] text-white dark:border-[#38B6FF] dark:bg-[#38B6FF] dark:text-[#030305]'
+                : 'border-[#0077B6]/60 bg-white text-[#0077B6] hover:bg-[#0077B6] hover:text-white dark:border-[#38B6FF]/60 dark:bg-[#0A0B0F] dark:text-[#38B6FF] dark:hover:bg-[#38B6FF] dark:hover:text-[#030305]'
+            }`}
+          >
+            {justSaved ? <Check size={14} /> : <Save size={14} />}
+            <span>{justSaved ? 'Saved' : 'Save Table'}</span>
+          </button>
+
+          {/* Download Dropdown */}
+          <div className="relative" ref={downloadMenuRef}>
+            <button
+              type="button"
+              disabled={!hasGenerated}
+              onClick={() => setShowDownloadMenu(prev => !prev)}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#D8116D] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#B50D5B] disabled:cursor-not-allowed disabled:opacity-45 dark:bg-[#FF1F8E] dark:text-white dark:hover:bg-[#FF3D9D]"
+            >
+              <Download size={14} />
+              <span>Download</span>
+            </button>
+
+            {showDownloadMenu && hasGenerated && (
+              <div className="absolute right-0 top-12 z-30 w-56 rounded-xl border border-[#D2DAE6] bg-white p-1.5 shadow-xl dark:border-[#1D202B] dark:bg-[#0A0B0F]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDownloadMenu(false);
+                    exportCurrentViewToExcel(visibleScheduleEntries, settings, activeTitle);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-[#090A0F] transition-colors hover:bg-[#EDF1F7] hover:text-[#0077B6] dark:text-[#F5F7FA] dark:hover:bg-[#12141C] dark:hover:text-[#38B6FF]"
+                >
+                  <span>Current Table (Excel)</span>
+                  <span className="font-mono text-[11px] text-[#5B6475] dark:text-[#8D95A5]">
+                    .xlsx
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDownloadMenu(false);
+                    onExportAllExcel();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-[#090A0F] transition-colors hover:bg-[#EDF1F7] hover:text-[#0077B6] dark:text-[#F5F7FA] dark:hover:bg-[#12141C] dark:hover:text-[#38B6FF]"
+                >
+                  <span>All Classes Workbook</span>
+                  <span className="font-mono text-[11px] text-[#5B6475] dark:text-[#8D95A5]">
+                    .xlsx
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDownloadMenu(false);
+                    exportElementToPDF('timetable-render-container', `${activeTitle}_Timetable`);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-[#090A0F] transition-colors hover:bg-[#EDF1F7] hover:text-[#D8116D] dark:text-[#F5F7FA] dark:hover:bg-[#12141C] dark:hover:text-[#FF3399]"
+                >
+                  <span>PDF Document</span>
+                  <span className="font-mono text-[11px] text-[#5B6475] dark:text-[#8D95A5]">
+                    .pdf
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDownloadMenu(false);
+                    exportElementToPNG('timetable-render-container', `${activeTitle}_Timetable`);
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium text-[#090A0F] transition-colors hover:bg-[#EDF1F7] hover:text-[#D8116D] dark:text-[#F5F7FA] dark:hover:bg-[#12141C] dark:hover:text-[#FF3399]"
+                >
+                  <span>PNG Image</span>
+                  <span className="font-mono text-[11px] text-[#5B6475] dark:text-[#8D95A5]">
+                    .png
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Cascading Filter Panel: 1. Department -> 2. Year -> 3. Class */}
+      <section className="mb-6 rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+        {/* Step 1: Department Filter Bar + View Mode Switcher */}
+        <div className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+              Department
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectDept('ALL')}
+              className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
+                selectedDept === 'ALL'
+                  ? 'bg-[#0077B6] text-white dark:bg-[#38B6FF] dark:text-[#030305]'
+                  : 'bg-[#F3F6FA] text-[#4F5969] hover:bg-[#E4EAF3] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:hover:bg-[#1B1F2C] dark:hover:text-[#F5F7FA]'
+              }`}
+            >
+              All
+            </button>
+            {departments.map(dept => {
+              const active = selectedDept === dept;
+              return (
+                <button
+                  key={dept}
+                  type="button"
+                  onClick={() => onSelectDept(dept)}
+                  title={getDepartmentLabel(dept)}
+                  className={`h-8 shrink-0 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#0077B6] text-white dark:bg-[#38B6FF] dark:text-[#030305]'
+                      : 'bg-[#F3F6FA] text-[#4F5969] hover:bg-[#E4EAF3] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:hover:bg-[#1B1F2C] dark:hover:text-[#F5F7FA]'
+                  }`}
+                >
+                  {dept}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* View Mode Segmented Switcher */}
+          <div className="flex items-center gap-1 self-start rounded-lg border border-[#D2DAE6] bg-[#EDF1F7] p-1 dark:border-[#1D202B] dark:bg-[#030305] lg:self-auto">
+            {(
+              [
+                { key: 'class', label: 'Class' },
+                { key: 'faculty', label: 'Faculty' },
+                { key: 'room', label: 'Room' },
+                { key: 'master', label: 'Master' }
+              ] as { key: ViewMode; label: string }[]
+            ).map(mode => (
+              <button
+                key={mode.key}
+                type="button"
+                onClick={() => setViewMode(mode.key)}
+                className={`h-8 shrink-0 whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors ${
+                  viewMode === mode.key
+                    ? 'bg-white text-[#0077B6] shadow-xs ring-1 ring-[#D2DAE6] dark:bg-[#12141C] dark:text-[#38B6FF] dark:ring-[#282C3B]'
+                    : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+                }`}
               >
-                {classGroups.map(c => (
-                  <option key={c.id} value={c.name}>{c.name} ({c.department})</option>
-                ))}
+                {mode.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Step 2 & 3: Year -> Class -> Session Type -> Search */}
+        <div className="flex flex-wrap items-center gap-3 border-t border-[#D2DAE6] bg-[#F6F8FB] p-3.5 dark:border-[#1D202B] dark:bg-[#07080C]">
+          {/* Step 2: Year Selector */}
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+              Year
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectYear('ALL')}
+              className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                selectedYear === 'ALL'
+                  ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E] dark:text-white'
+                  : 'bg-white text-[#4F5969] ring-1 ring-[#D2DAE6] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:ring-[#1D202B] dark:hover:text-[#F5F7FA]'
+              }`}
+            >
+              All
+              <span className="ml-1 font-mono text-[11px] opacity-80 tabular-nums">
+                {yearCounts.ALL}
+              </span>
+            </button>
+
+            {YEAR_CATEGORIES.filter(y => y.key !== 'OTHER' || yearCounts.OTHER > 0).map(year => {
+              const isActive = selectedYear === year.key;
+              const isEmpty = yearCounts[year.key] === 0;
+              return (
+                <button
+                  key={year.key}
+                  type="button"
+                  disabled={isEmpty}
+                  onClick={() => onSelectYear(year.key)}
+                  className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                    isActive
+                      ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E] dark:text-white'
+                      : 'bg-white text-[#4F5969] ring-1 ring-[#D2DAE6] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:ring-[#1D202B] dark:hover:text-[#F5F7FA]'
+                  }`}
+                >
+                  {year.label}
+                  <span className="ml-1 font-mono text-[11px] opacity-80 tabular-nums">
+                    {yearCounts[year.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span
+            className="hidden h-5 w-px bg-[#D2DAE6] dark:bg-[#1D202B] xl:inline-block"
+            aria-hidden="true"
+          />
+
+          {/* Step 3: Class / Faculty / Room Picker */}
+          {viewMode === 'class' && (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="schedule-class-select"
+                className="text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]"
+              >
+                Class
+              </label>
+              <select
+                id="schedule-class-select"
+                value={selectedClass}
+                onChange={e => onSelectClass(e.target.value)}
+                disabled={filteredClasses.length === 0}
+                className="h-9 min-w-[195px] rounded-lg border border-[#0077B6]/50 bg-white px-3 text-sm font-semibold text-[#090A0F] transition-colors hover:border-[#0077B6] dark:border-[#38B6FF]/50 dark:bg-[#030305] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF]"
+              >
+                {filteredClasses.length === 0 ? (
+                  <option value="">No classes in filter</option>
+                ) : selectedYear === 'ALL' ? (
+                  classesGroupedByYear.map(group => (
+                    <optgroup
+                      key={group.meta.key}
+                      label={`${group.meta.label} (${group.meta.codeHint})`}
+                    >
+                      {group.items.map(cls => (
+                        <option key={cls.id} value={cls.name}>
+                          {cls.name} — {normalizeDepartmentCode(cls.department)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))
+                ) : (
+                  filteredClasses.map(cls => (
+                    <option key={cls.id} value={cls.name}>
+                      {cls.name} — {normalizeDepartmentCode(cls.department)}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
           )}
 
           {viewMode === 'faculty' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Select Teacher:</span>
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="schedule-faculty-select"
+                className="text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]"
+              >
+                Faculty
+              </label>
               <select
+                id="schedule-faculty-select"
                 value={selectedFaculty}
                 onChange={e => setSelectedFaculty(e.target.value)}
-                style={{
-                  padding: '0.5rem 0.8rem',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-secondary)',
-                  color: 'white',
-                  fontWeight: '600',
-                  fontSize: '0.9rem'
-                }}
+                className="h-9 min-w-[195px] rounded-lg border border-[#0077B6]/50 bg-white px-3 text-sm font-semibold text-[#090A0F] transition-colors hover:border-[#0077B6] dark:border-[#38B6FF]/50 dark:bg-[#030305] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF]"
               >
-                {faculty.map(f => (
-                  <option key={f.id} value={f.name}>{f.name} ({f.department})</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {viewMode === 'room' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Select Room/Lab:</span>
-              <select
-                value={selectedRoom}
-                onChange={e => setSelectedRoom(e.target.value)}
-                style={{
-                  padding: '0.5rem 0.8rem',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-secondary)',
-                  color: 'white',
-                  fontWeight: '600',
-                  fontSize: '0.9rem'
-                }}
-              >
-                {rooms.map(r => (
-                  <option key={r.id} value={r.roomNo}>
-                    {r.roomNo} - {r.name || r.type.toUpperCase()} ({r.department})
+                {filteredFaculty.map(f => (
+                  <option key={f.id} value={f.name}>
+                    {f.name} ({normalizeDepartmentCode(f.department)})
                   </option>
                 ))}
               </select>
             </div>
           )}
 
-          {viewMode === 'master' && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Department Filter:</span>
-              <select
-                value={selectedDept}
-                onChange={e => setSelectedDept(e.target.value)}
-                style={{
-                  padding: '0.5rem 0.8rem',
-                  borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-secondary)',
-                  color: 'white',
-                  fontWeight: '600',
-                  fontSize: '0.9rem'
-                }}
+          {viewMode === 'room' && (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="schedule-room-select"
+                className="text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]"
               >
-                <option value="ALL">All Departments</option>
-                <option value="CE">Civil (CE)</option>
-                <option value="MRE">Mechatronics (MRE)</option>
-                <option value="CSE">CSE</option>
-                <option value="ECE">ECE</option>
-                <option value="ETC">ETC</option>
-                <option value="FE">First Year (FE)</option>
+                Room
+              </label>
+              <select
+                id="schedule-room-select"
+                value={selectedRoom}
+                onChange={e => setSelectedRoom(e.target.value)}
+                className="h-9 min-w-[205px] rounded-lg border border-[#0077B6]/50 bg-white px-3 text-sm font-semibold text-[#090A0F] transition-colors hover:border-[#0077B6] dark:border-[#38B6FF]/50 dark:bg-[#030305] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF]"
+              >
+                {filteredRooms.map(r => (
+                  <option key={r.id} value={r.roomNo}>
+                    {r.roomNo} {r.name ? `— ${r.name}` : `(${r.type})`}
+                  </option>
+                ))}
               </select>
             </div>
           )}
-        </div>
-      </div>
 
-      {/* Main Printable Grid Container */}
-      <div id="timetable-render-container" style={{ background: 'var(--bg-secondary)', padding: '1rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', overflowX: 'auto' }}>
-        
-        {/* Printable Title Banner */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.8rem', paddingBottom: '0.5rem', borderBottom: '1px solid var(--border-color)' }}>
-          <h3 style={{ fontSize: '1.1rem', fontWeight: '700', color: 'var(--accent-secondary)' }}>
-            {viewMode === 'class' && `Timetable for Class: ${selectedClass}`}
-            {viewMode === 'faculty' && `Faculty Schedule: ${selectedFaculty}`}
-            {viewMode === 'room' && `Facility Schedule: ${selectedRoom}`}
-            {viewMode === 'master' && `Master Matrix (${selectedDept} Dept)`}
-          </h3>
-
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            Academic Session 2026 • AI Conflict-Free Schedule
+          {/* Session Type Toggle */}
+          <div className="flex items-center gap-1 rounded-lg border border-[#D2DAE6] bg-white p-0.5 dark:border-[#1D202B] dark:bg-[#030305]">
+            <button
+              type="button"
+              onClick={() => setSessionFilter('all')}
+              className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors ${
+                sessionFilter === 'all'
+                  ? 'bg-[#E8ECF2] text-[#090A0F] dark:bg-[#12141C] dark:text-[#F5F7FA]'
+                  : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+              }`}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => setSessionFilter('lecture')}
+              className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors ${
+                sessionFilter === 'lecture'
+                  ? 'bg-[#0077B6]/15 text-[#0077B6] dark:bg-[#38B6FF]/18 dark:text-[#38B6FF]'
+                  : 'text-[#4F5969] hover:text-[#0077B6] dark:text-[#8D95A5] dark:hover:text-[#38B6FF]'
+              }`}
+            >
+              Lectures
+            </button>
+            <button
+              type="button"
+              onClick={() => setSessionFilter('practical')}
+              className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors ${
+                sessionFilter === 'practical'
+                  ? 'bg-[#D8116D]/15 text-[#D8116D] dark:bg-[#FF1F8E]/18 dark:text-[#FF3399]'
+                  : 'text-[#4F5969] hover:text-[#D8116D] dark:text-[#8D95A5] dark:hover:text-[#FF3399]'
+              }`}
+            >
+              Labs
+            </button>
           </div>
+
+          {/* Search Input */}
+          <div className="relative min-w-[180px] flex-1 sm:max-w-[230px]">
+            <Search
+              size={14}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#6B7285]"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Search subject, room..."
+              className="h-9 w-full rounded-lg border border-[#D2DAE6] bg-white pl-8 pr-3 text-xs text-[#090A0F] placeholder-[#6B7285] transition-colors hover:border-[#0077B6] dark:border-[#1D202B] dark:bg-[#030305] dark:text-[#F5F7FA] dark:placeholder-[#5B6475] dark:hover:border-[#38B6FF]"
+            />
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-white px-2.5 text-xs font-medium text-[#D8116D] transition-colors hover:border-[#D8116D] hover:bg-[#D8116D]/5 dark:border-[#1D202B] dark:bg-[#030305] dark:text-[#FF3399] dark:hover:border-[#FF1F8E] dark:hover:bg-[#FF1F8E]/10"
+            >
+              <X size={13} />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
+      </section>
 
-        {/* Timetable Table */}
-        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: '6px', tableLayout: 'fixed' }}>
-          <thead>
-            <tr>
-              <th style={{ width: '120px', padding: '0.6rem', background: 'rgba(255,255,255,0.05)', color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)', fontSize: '0.8rem' }}>
-                Period / Day
-              </th>
-              {days.map(day => (
-                <th key={day} style={{ padding: '0.6rem', background: 'rgba(99, 102, 241, 0.15)', color: '#a5b4fc', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem', fontWeight: '700' }}>
-                  {day}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {periods.map(periodIndex => {
-              const timeSlotObj = timeSlots.find(t => t.periodIndex === periodIndex);
-              const timeStr = timeSlotObj?.timeString || `Period ${periodIndex}`;
+      {/* Main Content Area: Generate-on-Click State OR Generated Timetable */}
+      {isGenerating ? (
+        <section className="flex flex-col items-center justify-center rounded-xl border border-[#D2DAE6] bg-white px-6 py-20 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          <RefreshCw
+            size={32}
+            className="animate-spin text-[#0077B6] dark:text-[#38B6FF]"
+          />
+          <h2 className="mt-4 font-['Outfit'] text-xl font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+            Generating Conflict-Free Timetable...
+          </h2>
+          <p className="mt-1.5 text-sm text-[#4F5969] dark:text-[#8D95A5]">
+            Assigning theory lectures, continuous 2-hour lab batches, and rooms across{' '}
+            {classGroups.length} classes.
+          </p>
+        </section>
+      ) : !hasGenerated ? (
+        <section className="rounded-xl border border-[#D2DAE6] bg-white px-6 py-16 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          <p className="text-xs font-semibold tracking-wide text-[#0077B6] dark:text-[#38B6FF]">
+            Ready to Schedule
+          </p>
+          <h2 className="mt-2 font-['Outfit'] text-2xl font-bold text-[#090A0F] dark:text-[#F5F7FA] sm:text-3xl">
+            Click Generate to Build Your Timetable
+          </h2>
+          <p className="mx-auto mt-2.5 max-w-lg text-sm text-[#4F5969] dark:text-[#8D95A5]">
+            Your filters are ready for{' '}
+            <strong className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+              {activeTitle}
+            </strong>{' '}
+            ({activeSubtitle}). Press the button below to generate a conflict-free weekly table,
+            then save or download it in Excel, PDF, or PNG format.
+          </p>
 
-              return (
-                <tr key={periodIndex}>
-                  {/* Period Time Header */}
-                  <td style={{
-                    padding: '0.6rem',
-                    background: 'rgba(255,255,255,0.03)',
-                    borderRadius: 'var(--radius-sm)',
-                    fontSize: '0.75rem',
-                    fontWeight: '600',
-                    textAlign: 'center',
-                    color: 'var(--text-secondary)'
-                  }}>
-                    <div style={{ color: 'white', fontWeight: '700' }}>P{periodIndex}</div>
-                    <div style={{ fontSize: '0.7rem', marginTop: '0.2rem', color: 'var(--text-muted)' }}>
-                      {timeStr.replace('LUNCH BREAK (', '').replace(')', '')}
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onGenerate}
+              className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#0077B6] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+            >
+              <RefreshCw size={16} />
+              <span>Generate Timetable</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-[#F6F8FB] px-5 text-sm font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#050608] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+            >
+              <Upload size={15} />
+              <span>Import Custom Excel</span>
+            </button>
+          </div>
+
+          {savedTimetables.length > 0 && (
+            <div className="mx-auto mt-10 max-w-2xl border-t border-[#E2E8F0] pt-6 text-left dark:border-[#1D202B]">
+              <div className="mb-3 flex items-center justify-between text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Bookmark size={13} className="text-[#D8116D] dark:text-[#FF3399]" />
+                  <span>Or Open a Saved Timetable</span>
+                </span>
+                <span className="font-mono tabular-nums">{savedTimetables.length} available</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {savedTimetables.slice(0, 4).map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onLoadSavedTimetable(item)}
+                    className="flex items-center justify-between rounded-lg border border-[#D2DAE6] bg-[#F6F8FB] px-3.5 py-2.5 text-left transition-colors hover:border-[#0077B6] hover:bg-white dark:border-[#1D202B] dark:bg-[#050608] dark:hover:border-[#38B6FF] dark:hover:bg-[#11131C]"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                        {item.name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                        {item.savedAt}
+                      </div>
                     </div>
-                  </td>
+                    <span className="ml-2 shrink-0 text-xs font-semibold text-[#0077B6] dark:text-[#38B6FF]">
+                      Open
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      ) : (
+        <section
+          id="timetable-render-container"
+          className="overflow-hidden rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none"
+        >
+          {/* Sheet Header */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#D2DAE6] bg-white px-5 py-4 dark:border-[#1D202B] dark:bg-[#0A0B0F]">
+            <div>
+              <h2 className="text-lg font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                {activeTitle}
+              </h2>
+              <p className="mt-0.5 text-xs text-[#4F5969] dark:text-[#8D95A5]">{activeSubtitle}</p>
+            </div>
 
-                  {/* Day Slots */}
-                  {days.map(day => (
-                    <td key={day} style={{ verticalAlign: 'top', height: '90px' }}>
-                      {renderCellContent(day, periodIndex)}
-                    </td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums">
+              <span className="text-[#0077B6] dark:text-[#38B6FF]">
+                {summaryCounts.lectures} {summaryCounts.lectures === 1 ? 'Lecture' : 'Lectures'}
+              </span>
+              <span className="text-[#CBD2E0] dark:text-[#282C3B]" aria-hidden="true">
+                /
+              </span>
+              <span className="text-[#D8116D] dark:text-[#FF3399]">
+                {summaryCounts.labs} {summaryCounts.labs === 1 ? 'Lab Slot' : 'Lab Slots'}
+              </span>
+            </div>
+          </div>
+
+          {/* Table Body */}
+          {viewMode === 'class' && filteredClasses.length === 0 ? (
+            <div className="p-12 text-center">
+              <p className="text-sm font-medium text-[#090A0F] dark:text-[#F5F7FA]">
+                No classes found for the selected Department and Year.
+              </p>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="mt-4 inline-flex h-9 items-center rounded-lg bg-[#0077B6] px-4 text-xs font-semibold text-white hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305]"
+              >
+                Reset Filters
+              </button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
+                <thead>
+                  <tr className="border-b border-[#D2DAE6] bg-[#EDF1F7] dark:border-[#1D202B] dark:bg-[#050608]">
+                    <th className="w-[126px] border-r border-[#D2DAE6] px-3.5 py-3 text-xs font-semibold text-[#4F5969] dark:border-[#1D202B] dark:text-[#8D95A5]">
+                      Time
+                    </th>
+                    {days.map(day => (
+                      <th
+                        key={day}
+                        className="border-r border-[#D2DAE6] px-3.5 py-3 text-xs font-semibold text-[#090A0F] last:border-r-0 dark:border-[#1D202B] dark:text-[#F5F7FA]"
+                      >
+                        {day}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {periods.map(periodIndex => {
+                    const slotObj = timeSlots.find(t => t.periodIndex === periodIndex);
+                    const cleanTime = (slotObj?.timeString || `Period ${periodIndex}`)
+                      .replace('LUNCH BREAK (', '')
+                      .replace(')', '');
+
+                    if (periodIndex === settings.lunchBreakPeriod) {
+                      return (
+                        <tr
+                          key={periodIndex}
+                          className="border-b border-[#D2DAE6] bg-[#E2E7F0] dark:border-[#1D202B] dark:bg-[#050608]"
+                        >
+                          <td className="border-r border-[#D2DAE6] px-3.5 py-3 font-mono text-xs tabular-nums dark:border-[#1D202B]">
+                            <div className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                              P{periodIndex}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#4F5969] dark:text-[#8D95A5]">
+                              {cleanTime}
+                            </div>
+                          </td>
+                          <td
+                            colSpan={days.length}
+                            className="px-4 py-3 text-center text-xs font-semibold tracking-wide text-[#4F5969] dark:text-[#6B7285]"
+                          >
+                            Lunch Break · {cleanTime}
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    return (
+                      <tr
+                        key={periodIndex}
+                        className="border-b border-[#D2DAE6] transition-colors odd:bg-white even:bg-[#F5F7FB] hover:bg-[#E7F2FA] last:border-b-0 dark:border-[#1D202B] dark:odd:bg-[#0A0B0F] dark:even:bg-[#0E1018] dark:hover:bg-[#141824]"
+                      >
+                        <td className="border-r border-[#D2DAE6] bg-[#EDF1F7]/70 px-3.5 py-3 align-top font-mono text-xs tabular-nums dark:border-[#1D202B] dark:bg-[#050608]/70">
+                          <div className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                            P{periodIndex}
+                          </div>
+                          <div className="mt-0.5 text-[11px] leading-snug text-[#4F5969] dark:text-[#6B7285]">
+                            {cleanTime}
+                          </div>
+                        </td>
+
+                        {days.map(day => {
+                          const entries = entriesBySlot.get(`${day}-${periodIndex}`) || [];
+
+                          return (
+                            <td
+                              key={day}
+                              className="h-[94px] border-r border-[#D2DAE6] p-2 align-top last:border-r-0 dark:border-[#1D202B]"
+                            >
+                              {entries.length === 0 ? (
+                                <div className="flex h-full min-h-[78px] items-center justify-center text-xs text-[#B8C2D1] dark:text-[#232736]">
+                                  —
+                                </div>
+                              ) : (
+                                <div className="flex flex-col gap-1.5">
+                                  {entries.map(entry => {
+                                    const conflict = conflictMapByEntryId.get(entry.id);
+                                    const isLab = entry.sessionType === 'practical';
+
+                                    const cardStyle = conflict
+                                      ? 'border-[#D8116D] bg-[#D8116D]/12 dark:border-[#FF1F8E] dark:bg-[#FF1F8E]/15'
+                                      : isLab
+                                      ? 'border-[#D8116D]/30 bg-white shadow-xs hover:border-[#D8116D] dark:border-[#FF1F8E]/35 dark:bg-[#FF1F8E]/[0.10] dark:shadow-none dark:hover:border-[#FF1F8E]/65'
+                                      : 'border-[#0077B6]/30 bg-white shadow-xs hover:border-[#0077B6] dark:border-[#38B6FF]/35 dark:bg-[#38B6FF]/[0.09] dark:shadow-none dark:hover:border-[#38B6FF]/65';
+
+                                    return (
+                                      <div
+                                        key={entry.id}
+                                        className={`rounded-lg border p-2.5 transition-colors duration-150 ${cardStyle}`}
+                                      >
+                                        <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#090A0F] dark:text-[#F5F7FA]">
+                                          {entry.subjectName}
+                                        </div>
+
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
+                                          <span
+                                            className={`font-semibold ${
+                                              isLab
+                                                ? 'text-[#D8116D] dark:text-[#FF3399]'
+                                                : 'text-[#0077B6] dark:text-[#38B6FF]'
+                                            }`}
+                                          >
+                                            {isLab
+                                              ? `Lab${entry.batchName ? ` · ${entry.batchName}` : ''}`
+                                              : 'Lecture'}
+                                          </span>
+
+                                          {viewMode !== 'room' && (
+                                            <>
+                                              <span
+                                                className="text-[#9AA3B5] dark:text-[#4B556B]"
+                                                aria-hidden="true"
+                                              >
+                                                ·
+                                              </span>
+                                              <span className="font-mono font-medium text-[#374151] tabular-nums dark:text-[#D0D7E5]">
+                                                {entry.roomNo}
+                                              </span>
+                                            </>
+                                          )}
+                                        </div>
+
+                                        <div className="mt-1 truncate text-[11px] text-[#4F5969] dark:text-[#8D95A5]">
+                                          {viewMode !== 'class' && (
+                                            <span className="font-medium text-[#090A0F] dark:text-[#D0D7E5]">
+                                              {entry.className}
+                                              {viewMode !== 'faculty' ? ' · ' : ''}
+                                            </span>
+                                          )}
+                                          {viewMode !== 'faculty' && (
+                                            <span>{entry.facultyName}</span>
+                                          )}
+                                        </div>
+
+                                        {conflict && (
+                                          <div className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-[#D8116D] dark:text-[#FF3399]">
+                                            <AlertTriangle size={12} className="shrink-0" />
+                                            <span className="truncate">{conflict.category}</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+    </main>
   );
 };

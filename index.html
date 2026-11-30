@@ -1,17 +1,36 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🗓️</text></svg>" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Timetable Studio - Automatic Conflict-Free Timetable Generator</title>
+    <title>Timetable Studio — Conflict-Free Academic Scheduler</title>
+    <meta name="description" content="Clean, year-categorized academic timetable generator and schedule explorer with Dark and Light modes." />
+    <meta property="og:title" content="Timetable Studio — Conflict-Free Academic Scheduler" />
+    <meta property="og:description" content="Clean, year-categorized academic timetable generator and schedule explorer with Dark and Light modes." />
 
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Prevent flash of wrong theme -->
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('timetable-theme');
+          if (saved === 'light') {
+            document.documentElement.classList.remove('dark');
+          } else {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+
+    <!-- Google Fonts: Outfit (display), Plus Jakarta Sans (body), JetBrains Mono (tabular data) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
-  <body>
+  <body class="bg-[#E8ECF2] text-[#090A0F] antialiased selection:bg-[#38B6FF]/30 dark:bg-[#030305] dark:text-[#F5F7FA]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

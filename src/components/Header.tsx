@@ -1,157 +1,122 @@
 import React from 'react';
-import { Sparkles, Upload, Settings, Download, ShieldCheck, AlertTriangle, RefreshCw } from 'lucide-react';
-import { GenerationResult } from '../types/timetable';
+import { ArrowRight, Moon, RefreshCw, Sun } from 'lucide-react';
+
+export type ActivePage = 'home' | 'schedule' | 'years' | 'data';
+export type ThemeMode = 'dark' | 'light';
 
 interface HeaderProps {
-  generationResult: GenerationResult | null;
+  activePage: ActivePage;
+  onChangePage: (page: ActivePage) => void;
   isGenerating: boolean;
   onGenerate: () => void;
-  onOpenSettings: () => void;
-  onOpenUpload: () => void;
-  onExportExcel: () => void;
-  onExportPDF: () => void;
-  totalFaculty: number;
-  totalClasses: number;
-  totalRooms: number;
+  conflictCount: number;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
-  generationResult,
+  activePage,
+  onChangePage,
   isGenerating,
   onGenerate,
-  onOpenSettings,
-  onOpenUpload,
-  onExportExcel,
-  onExportPDF,
-  totalFaculty,
-  totalClasses,
-  totalRooms
+  conflictCount,
+  theme,
+  onToggleTheme
 }) => {
-  const [showExportMenu, setShowExportMenu] = React.useState(false);
+  const navItems: { key: ActivePage; label: string }[] = [
+    { key: 'home', label: 'Home' },
+    { key: 'schedule', label: 'Schedule' },
+    { key: 'years', label: 'Classes by Year' },
+    { key: 'data', label: conflictCount > 0 ? `Data & Audit (${conflictCount})` : 'Data & Audit' }
+  ];
 
   return (
-    <header className="glass-panel" style={{ margin: '1rem', padding: '1rem 1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '1rem' }}>
-      {/* Brand Title */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-        <div style={{
-          width: '46px',
-          height: '46px',
-          borderRadius: '14px',
-          background: 'var(--gradient-brand)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          boxShadow: 'var(--shadow-glow)'
-        }}>
-          <Sparkles size={26} color="#ffffff" />
-        </div>
-        <div>
-          <h1 className="gradient-text" style={{ fontSize: '1.4rem', fontWeight: '800', letterSpacing: '-0.5px', lineHeight: '1.2' }}>
-            AI Timetable Studio
-          </h1>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-            Automatic Conflict-Free University & College Scheduler
-          </p>
-        </div>
-      </div>
+    <header className="sticky top-0 z-40 border-b border-[#D2DAE6] bg-[#E8ECF2]/95 backdrop-blur-md transition-colors duration-200 dark:border-[#1D202B] dark:bg-[#030305]/95">
+      <div className="mx-auto flex h-16 max-w-[1440px] items-center gap-6 px-4 sm:px-6 lg:px-8">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <button
+          type="button"
+          onClick={() => onChangePage('home')}
+          className="shrink-0 whitespace-nowrap font-['Outfit'] text-lg font-bold tracking-tight text-[#090A0F] transition-colors hover:text-[#0077B6] dark:text-[#F5F7FA] dark:hover:text-[#38B6FF]"
+        >
+          Timetable Studio
+        </button>
 
-      {/* Dataset & Fitness Badges */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <div className="glass-card" style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', display: 'flex', gap: '0.8rem' }}>
-          <div><strong style={{ color: 'var(--accent-secondary)' }}>{totalFaculty}</strong> Staff</div>
-          <div style={{ color: 'var(--border-color)' }}>|</div>
-          <div><strong style={{ color: 'var(--accent-purple)' }}>{totalClasses}</strong> Classes</div>
-          <div style={{ color: 'var(--border-color)' }}>|</div>
-          <div><strong style={{ color: 'var(--accent-emerald)' }}>{totalRooms}</strong> Rooms/Labs</div>
-        </div>
+        {/* Zone 2: Right-aligned single-line navigation links */}
+        <nav
+          aria-label="Primary navigation"
+          className="ml-auto flex items-center gap-6 overflow-x-auto"
+        >
+          {navItems.map(item => {
+            const isActive = activePage === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => onChangePage(item.key)}
+                className={`relative shrink-0 whitespace-nowrap py-5 text-sm font-medium transition-colors duration-150 ${
+                  isActive
+                    ? 'text-[#090A0F] dark:text-[#F5F7FA]'
+                    : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className={`absolute inset-x-0 bottom-0 h-[2px] ${
+                      item.key === 'data' && conflictCount > 0
+                        ? 'bg-[#D8116D] dark:bg-[#FF1F8E]'
+                        : 'bg-[#0077B6] dark:bg-[#38B6FF]'
+                    }`}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
-        {generationResult && (
-          <div className="glass-card pulse-active" style={{
-            padding: '0.4rem 0.9rem',
-            fontSize: '0.82rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-            borderColor: generationResult.hardConflictsCount === 0 ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)',
-            background: generationResult.hardConflictsCount === 0 ? 'rgba(16, 185, 129, 0.1)' : 'rgba(244, 63, 94, 0.1)'
-          }}>
-            {generationResult.hardConflictsCount === 0 ? (
-              <ShieldCheck size={18} color="#10b981" />
+        {/* Zone 3: Theme Toggle + Contextual Primary Action */}
+        <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[#C6D0DF] bg-white px-3.5 text-xs font-medium text-[#090A0F] transition-colors duration-150 hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#282C3B] dark:bg-[#0A0B0F] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun size={14} className="text-[#38B6FF]" />
+                <span className="hidden sm:inline">Light</span>
+              </>
             ) : (
-              <AlertTriangle size={18} color="#f43f5e" />
+              <>
+                <Moon size={14} className="text-[#D8116D]" />
+                <span className="hidden sm:inline">Dark</span>
+              </>
             )}
-            <div>
-              <span style={{ fontWeight: '700', color: generationResult.hardConflictsCount === 0 ? '#34d399' : '#f87171' }}>
-                {generationResult.fitness}% Fitness
-              </span>
-              <span style={{ marginLeft: '0.5rem', color: 'var(--text-secondary)' }}>
-                ({generationResult.hardConflictsCount} Conflicts)
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Action Buttons */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-        <button className="btn-secondary" onClick={onOpenUpload} title="Upload custom Excel sheet">
-          <Upload size={16} />
-          <span>Import Excel</span>
-        </button>
-
-        <button className="btn-secondary" onClick={onOpenSettings} title="Configure AI Solver Rules">
-          <Settings size={16} />
-          <span>Rules</span>
-        </button>
-
-        <button className="btn-primary" onClick={onGenerate} disabled={isGenerating}>
-          {isGenerating ? (
-            <>
-              <RefreshCw size={16} className="spin" style={{ animation: 'spin 1s linear infinite' }} />
-              <span>Solving...</span>
-            </>
-          ) : (
-            <>
-              <Sparkles size={16} />
-              <span>Generate Timetable</span>
-            </>
-          )}
-        </button>
-
-        {/* Export Dropdown */}
-        <div style={{ position: 'relative' }}>
-          <button className="btn-secondary" onClick={() => setShowExportMenu(!showExportMenu)}>
-            <Download size={16} />
-            <span>Export</span>
           </button>
 
-          {showExportMenu && (
-            <div className="glass-panel" style={{
-              position: 'absolute',
-              right: 0,
-              top: '115%',
-              width: '180px',
-              padding: '0.5rem',
-              zIndex: 50,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '0.3rem'
-            }}>
-              <button
-                className="btn-secondary"
-                style={{ width: '100%', justifyContent: 'flex-start', border: 'none' }}
-                onClick={() => { setShowExportMenu(false); onExportExcel(); }}
-              >
-                📊 Excel (.xlsx)
-              </button>
-              <button
-                className="btn-secondary"
-                style={{ width: '100%', justifyContent: 'flex-start', border: 'none' }}
-                onClick={() => { setShowExportMenu(false); onExportPDF(); }}
-              >
-                📄 PDF Document
-              </button>
-            </div>
+          {activePage === 'home' ? (
+            <button
+              type="button"
+              onClick={() => onChangePage('schedule')}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[#0077B6] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+            >
+              <span>Get Started</span>
+              <ArrowRight size={15} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onGenerate}
+              disabled={isGenerating}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#0077B6] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#005F92] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+            >
+              <RefreshCw size={15} className={isGenerating ? 'animate-spin' : ''} />
+              <span>{isGenerating ? 'Generating...' : 'Generate'}</span>
+            </button>
           )}
         </div>
       </div>
