@@ -301,6 +301,32 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     return map;
   }, [visibleScheduleEntries]);
 
+  // Only show working days and period rows that actually contain scheduled sessions
+  const activeDays = useMemo(() => {
+    if (visibleScheduleEntries.length === 0) return days;
+    const used = new Set(visibleScheduleEntries.map(e => e.day));
+    const filtered = days.filter(d => used.has(d));
+    return filtered.length > 0 ? filtered : days;
+  }, [days, visibleScheduleEntries]);
+
+  const activePeriods = useMemo(() => {
+    if (visibleScheduleEntries.length === 0) return periods;
+    const used = new Set(visibleScheduleEntries.map(e => e.periodIndex));
+    const hasBeforeLunch = Array.from(used).some(p => p < settings.lunchBreakPeriod);
+    const hasAfterLunch = Array.from(used).some(p => p > settings.lunchBreakPeriod);
+    const filtered = periods.filter(
+      p => used.has(p) || (p === settings.lunchBreakPeriod && hasBeforeLunch && hasAfterLunch)
+    );
+    return filtered.length > 0 ? filtered : periods;
+  }, [periods, visibleScheduleEntries, settings.lunchBreakPeriod]);
+
+  const openSlotLabel = useMemo(() => {
+    if (viewMode === 'class') return 'Self-Study / Library';
+    if (viewMode === 'faculty') return 'Prep / Office Hours';
+    if (viewMode === 'room') return 'Room Available';
+    return 'Open Academic Slot';
+  }, [viewMode]);
+
   const conflictMapByEntryId = useMemo(() => {
     const map = new Map<string, ConflictItem>();
     for (const c of conflicts) {
@@ -1077,7 +1103,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                     <th className="w-[126px] border-r border-[#D2DAE6] px-3.5 py-3 text-xs font-semibold text-[#4F5969] dark:border-[#1D202B] dark:text-[#8D95A5]">
                       Time
                     </th>
-                    {days.map(day => (
+                    {activeDays.map(day => (
                       <th
                         key={day}
                         className="border-r border-[#D2DAE6] px-3.5 py-3 text-xs font-semibold text-[#090A0F] last:border-r-0 dark:border-[#1D202B] dark:text-[#F5F7FA]"
@@ -1089,7 +1115,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                 </thead>
 
                 <tbody>
-                  {periods.map(periodIndex => {
+                  {activePeriods.map(periodIndex => {
                     const slotObj = timeSlots.find(t => t.periodIndex === periodIndex);
                     const cleanTime = (slotObj?.timeString || `Period ${periodIndex}`)
                       .replace('LUNCH BREAK (', '')
@@ -1110,7 +1136,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </div>
                           </td>
                           <td
-                            colSpan={days.length}
+                            colSpan={activeDays.length}
                             className="px-4 py-3 text-center text-xs font-semibold tracking-wide text-[#4F5969] dark:text-[#6B7285]"
                           >
                             Lunch Break · {cleanTime}
@@ -1133,7 +1159,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                           </div>
                         </td>
 
-                        {days.map(day => {
+                        {activeDays.map(day => {
                           const entries = entriesBySlot.get(`${day}-${periodIndex}`) || [];
 
                           return (
@@ -1142,8 +1168,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                               className="h-[94px] border-r border-[#D2DAE6] p-2 align-top last:border-r-0 dark:border-[#1D202B]"
                             >
                               {entries.length === 0 ? (
-                                <div className="flex h-full min-h-[78px] items-center justify-center text-xs text-[#B8C2D1] dark:text-[#232736]">
-                                  —
+                                <div className="flex h-full min-h-[78px] flex-col items-center justify-center rounded-lg border border-dashed border-[#D2DAE6] bg-[#F5F7FB]/80 px-2 text-center dark:border-[#1D202B] dark:bg-[#0D1017]/60">
+                                  <span className="text-[11px] font-medium text-[#5B6475] dark:text-[#6B7285]">
+                                    {openSlotLabel}
+                                  </span>
                                 </div>
                               ) : (
                                 <div className="flex flex-col gap-1.5">

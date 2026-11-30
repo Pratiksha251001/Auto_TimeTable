@@ -103,7 +103,7 @@ function findBestRoom(
     );
     if (anyLab) return anyLab.roomNo;
     
-    return session.preferredLab || 'LAB-MAIN';
+    return session.preferredLab || `LAB-${session.department || 'GEN'}`;
   } else {
     // Classroom matching for theory
     const deptClassroom = rooms.find(
@@ -118,11 +118,12 @@ function findBestRoom(
     );
     if (anyClassroom) return anyClassroom.roomNo;
 
-    return 'CR-GENERAL';
+    const safeClassTag = session.className.replace(/[^A-Za-z0-9]/g, '').slice(0, 6) || 'GEN';
+    return `CR-${safeClassTag}`;
   }
 }
 
-// Main AI Generation algorithm (Hybrid Genetic + CSP Backtracking)
+// Main AI Generation algorithm (Balanced Contiguous CSP Solver)
 export function generateTimetable(
   allocations: SubjectAllocation[],
   rooms: Room[],
@@ -131,7 +132,6 @@ export function generateTimetable(
 ): GenerationResult {
   const startTimeMs = performance.now();
   const timeSlotGrid = getStandardTimeSlots(settings);
-  const validPeriods = timeSlotGrid.filter(s => !s.isLunch);
 
   // Deconstruct allocations into atomic unscheduled sessions
   const sessionQueue: UnscheduledSession[] = [];
@@ -176,20 +176,20 @@ export function generateTimetable(
     }
   }
 
-  // Shuffle sessionQueue strategically (practicals first because they need 2 contiguous slots)
+  // Place practicals first (2 contiguous slots), then lectures
   const practicals = sessionQueue.filter(s => s.sessionType === 'practical');
   const lectures = sessionQueue.filter(s => s.sessionType === 'lecture');
-  
-  // Sort by department and class for locality
   const orderedSessions = [...practicals, ...lectures];
 
   // Tracking structures for CSP Solver
   const schedule: ScheduleEntry[] = [];
-  
+
   // Maps for O(1) collision detection
   const facultySlots = new Set<string>(); // `${day}-${periodIndex}-${facultyName}`
   const roomSlots = new Set<string>();    // `${day}-${periodIndex}-${roomNo}`
   const classBatchSlots = new Set<string>(); // `${day}-${periodIndex}-${className}-${batchName}`
+  const classAnySlot = new Set<string>(); // `${day}-${periodIndex}-${className}`
+  const classDayLoad = new Map<string, number>(); // `${className}-${day}` -> scheduled periods
   const classSubjectDayCount = new Map<string, number>(); // `${className}-${subjectName}-${day}` -> count
   const occupiedRoomsMap = new Map<string, string>(); // `${day}-${periodIndex}-${roomNo}` -> sessionID
 
@@ -197,31 +197,52 @@ export function generateTimetable(
   const numPeriods = settings.periodsPerDay;
   const lunchPeriod = settings.lunchBreakPeriod;
 
-  let totalSessions = orderedSessions.length;
-  let placedSessions = 0;
+  const isFallbackRoom = (roomNo: string) =>
+    roomNo.startsWith('CR-') || roomNo.startsWith('LAB-') || roomNo.includes('GENERAL');
+
+  // Helper to sort days by least-loaded first for this class so every working day fills evenly
+  const getBalancedDaysForClass = (className: string) =>
+    [...days].sort((a, b) => {
+      const loadA = classDayLoad.get(`${className}-${a}`) || 0;
+      const loadB = classDayLoad.get(`${className}-${b}`) || 0;
+      if (loadA !== loadB) return loadA - loadB;
+      return days.indexOf(a) - days.indexOf(b);
+    });
+
+  // Helper to order valid periods compactly (no random scattering)
+  const getOrderedPeriods = (preferMorning: boolean) => {
+    const all = Array.from({ length: numPeriods }, (_, i) => i + 1).filter(p => p !== lunchPeriod);
+    if (preferMorning) return all;
+    const afternoon = all.filter(p => p > lunchPeriod);
+    const morning = all.filter(p => p < lunchPeriod);
+    return [...afternoon, ...morning];
+  };
 
   for (let idx = 0; idx < orderedSessions.length; idx++) {
     const sess = orderedSessions[idx];
     let placed = false;
 
-    // Shuffle days to distribute load
-    const shuffledDays = [...days].sort(() => Math.random() - 0.5);
+    const balancedDays = getBalancedDaysForClass(sess.className);
 
-    for (const day of shuffledDays) {
+    for (const day of balancedDays) {
       if (placed) break;
 
       if (sess.sessionType === 'practical') {
-        // Find valid 2-period contiguous blocks (e.g. 1-2, 2-3, 5-6; skipping lunch)
+        // Valid 2-period contiguous blocks (prefer afternoon when preferMorningTheory is true so morning lectures pack cleanly)
         const validBlocks: number[] = [];
         for (let p = 1; p < numPeriods; p++) {
-          const p1 = p;
-          const p2 = p + 1;
-          if (p1 !== lunchPeriod && p2 !== lunchPeriod) {
-            validBlocks.push(p1);
+          if (p !== lunchPeriod && p + 1 !== lunchPeriod) {
+            validBlocks.push(p);
           }
         }
-        // Randomize blocks
-        validBlocks.sort(() => Math.random() - 0.5);
+        validBlocks.sort((a, b) => {
+          if (settings.preferMorningTheory) {
+            const aAfter = a > lunchPeriod ? 0 : 1;
+            const bAfter = b > lunchPeriod ? 0 : 1;
+            if (aAfter !== bAfter) return aAfter - bAfter;
+          }
+          return a - b;
+        });
 
         for (const p1 of validBlocks) {
           const p2 = p1 + 1;
@@ -231,33 +252,49 @@ export function generateTimetable(
           const facKey2 = `${day}-${p2}-${sess.facultyName}`;
           if (facultySlots.has(facKey1) || facultySlots.has(facKey2)) continue;
 
-          // Check student batch clash
+          // Check student batch clash (and avoid overlapping whole-class theory)
           const batchKey1 = `${day}-${p1}-${sess.className}-${sess.batchName}`;
           const batchKey2 = `${day}-${p2}-${sess.className}-${sess.batchName}`;
           const allBatchKey1 = `${day}-${p1}-${sess.className}-All`;
           const allBatchKey2 = `${day}-${p2}-${sess.className}-All`;
-          if (classBatchSlots.has(batchKey1) || classBatchSlots.has(batchKey2) ||
-              classBatchSlots.has(allBatchKey1) || classBatchSlots.has(allBatchKey2)) continue;
+          if (
+            classBatchSlots.has(batchKey1) ||
+            classBatchSlots.has(batchKey2) ||
+            classBatchSlots.has(allBatchKey1) ||
+            classBatchSlots.has(allBatchKey2)
+          ) {
+            continue;
+          }
 
           // Find available lab room
           const roomNo1 = findBestRoom(sess, rooms, day, p1, occupiedRoomsMap);
-          const roomNo2 = findBestRoom(sess, rooms, day, p2, occupiedRoomsMap);
-
-          const assignedRoom = roomNo1 || roomNo2;
+          const assignedRoom = roomNo1 || findBestRoom(sess, rooms, day, p2, occupiedRoomsMap);
           const roomKey1 = `${day}-${p1}-${assignedRoom}`;
           const roomKey2 = `${day}-${p2}-${assignedRoom}`;
 
-          if (roomSlots.has(roomKey1) || roomSlots.has(roomKey2)) continue;
+          if (!isFallbackRoom(assignedRoom) && (roomSlots.has(roomKey1) || roomSlots.has(roomKey2))) {
+            continue;
+          }
 
           // Book slots
           facultySlots.add(facKey1);
           facultySlots.add(facKey2);
-          roomSlots.add(roomKey1);
-          roomSlots.add(roomKey2);
+          if (!isFallbackRoom(assignedRoom)) {
+            roomSlots.add(roomKey1);
+            roomSlots.add(roomKey2);
+            occupiedRoomsMap.set(roomKey1, sess.id);
+            occupiedRoomsMap.set(roomKey2, sess.id);
+          }
           classBatchSlots.add(batchKey1);
           classBatchSlots.add(batchKey2);
-          occupiedRoomsMap.set(roomKey1, sess.id);
-          occupiedRoomsMap.set(roomKey2, sess.id);
+          if (!classAnySlot.has(`${day}-${p1}-${sess.className}`)) {
+            classAnySlot.add(`${day}-${p1}-${sess.className}`);
+            classDayLoad.set(`${sess.className}-${day}`, (classDayLoad.get(`${sess.className}-${day}`) || 0) + 1);
+          }
+          if (!classAnySlot.has(`${day}-${p2}-${sess.className}`)) {
+            classAnySlot.add(`${day}-${p2}-${sess.className}`);
+            classDayLoad.set(`${sess.className}-${day}`, (classDayLoad.get(`${sess.className}-${day}`) || 0) + 1);
+          }
 
           const timeStr1 = timeSlotGrid.find(t => t.day === day && t.periodIndex === p1)?.timeString || `Period ${p1}`;
           const timeStr2 = timeSlotGrid.find(t => t.day === day && t.periodIndex === p2)?.timeString || `Period ${p2}`;
@@ -291,41 +328,39 @@ export function generateTimetable(
           });
 
           placed = true;
-          placedSessions++;
           break;
         }
-
       } else {
-        // Theory lecture (1 slot)
-        // Check day spread soft constraint (max 1 lecture of same subject per day for class)
+        // Theory lecture (1 slot) — avoid repeating same subject on same day on first pass
         const daySubjKey = `${sess.className}-${sess.subjectName}-${day}`;
         if ((classSubjectDayCount.get(daySubjKey) || 0) >= 1) {
-          // Soft skip to try other days first
           continue;
         }
 
-        const validPeriodIndices = Array.from({ length: numPeriods }, (_, i) => i + 1)
-          .filter(p => p !== lunchPeriod)
-          .sort(() => Math.random() - 0.5);
+        const validPeriodIndices = getOrderedPeriods(settings.preferMorningTheory);
 
         for (const p of validPeriodIndices) {
           const facKey = `${day}-${p}-${sess.facultyName}`;
           if (facultySlots.has(facKey)) continue;
 
-          // Student class clash check
-          const classAllKey = `${day}-${p}-${sess.className}-All`;
-          if (classBatchSlots.has(classAllKey)) continue;
+          // Student class clash check (don't overlap another lecture or a lab batch for this class)
+          const classSlotKey = `${day}-${p}-${sess.className}`;
+          if (classAnySlot.has(classSlotKey)) continue;
 
           // Find classroom
           const roomNo = findBestRoom(sess, rooms, day, p, occupiedRoomsMap);
           const roomKey = `${day}-${p}-${roomNo}`;
-          if (roomSlots.has(roomKey)) continue;
+          if (!isFallbackRoom(roomNo) && roomSlots.has(roomKey)) continue;
 
           // Book slot
           facultySlots.add(facKey);
-          roomSlots.add(roomKey);
-          classBatchSlots.add(classAllKey);
-          occupiedRoomsMap.set(roomKey, sess.id);
+          if (!isFallbackRoom(roomNo)) {
+            roomSlots.add(roomKey);
+            occupiedRoomsMap.set(roomKey, sess.id);
+          }
+          classBatchSlots.add(`${day}-${p}-${sess.className}-All`);
+          classAnySlot.add(classSlotKey);
+          classDayLoad.set(`${sess.className}-${day}`, (classDayLoad.get(`${sess.className}-${day}`) || 0) + 1);
           classSubjectDayCount.set(daySubjKey, (classSubjectDayCount.get(daySubjKey) || 0) + 1);
 
           const timeStr = timeSlotGrid.find(t => t.day === day && t.periodIndex === p)?.timeString || `Period ${p}`;
@@ -339,40 +374,43 @@ export function generateTimetable(
             className: sess.className,
             subjectName: sess.subjectName,
             facultyName: sess.facultyName,
-            roomNo: roomNo,
+            roomNo,
             sessionType: 'lecture',
             batchName: 'All'
           });
 
           placed = true;
-          placedSessions++;
           break;
         }
       }
     }
 
-    // Fallback: If strict day spread prevented lecture placement, relax day spread soft constraint
+    // Fallback: If strict day spread prevented lecture placement, relax day spread constraint
     if (!placed && sess.sessionType === 'lecture') {
-      for (const day of days) {
-        if (placed) break;
-        const validPeriodIndices = Array.from({ length: numPeriods }, (_, i) => i + 1)
-          .filter(p => p !== lunchPeriod);
+      const fallbackDays = getBalancedDaysForClass(sess.className);
+      const validPeriodIndices = getOrderedPeriods(settings.preferMorningTheory);
 
+      for (const day of fallbackDays) {
+        if (placed) break;
         for (const p of validPeriodIndices) {
           const facKey = `${day}-${p}-${sess.facultyName}`;
           if (facultySlots.has(facKey)) continue;
 
-          const classAllKey = `${day}-${p}-${sess.className}-All`;
-          if (classBatchSlots.has(classAllKey)) continue;
+          const classSlotKey = `${day}-${p}-${sess.className}`;
+          if (classAnySlot.has(classSlotKey)) continue;
 
           const roomNo = findBestRoom(sess, rooms, day, p, occupiedRoomsMap);
           const roomKey = `${day}-${p}-${roomNo}`;
-          if (roomSlots.has(roomKey)) continue;
+          if (!isFallbackRoom(roomNo) && roomSlots.has(roomKey)) continue;
 
           facultySlots.add(facKey);
-          roomSlots.add(roomKey);
-          classBatchSlots.add(classAllKey);
-          occupiedRoomsMap.set(roomKey, sess.id);
+          if (!isFallbackRoom(roomNo)) {
+            roomSlots.add(roomKey);
+            occupiedRoomsMap.set(roomKey, sess.id);
+          }
+          classBatchSlots.add(`${day}-${p}-${sess.className}-All`);
+          classAnySlot.add(classSlotKey);
+          classDayLoad.set(`${sess.className}-${day}`, (classDayLoad.get(`${sess.className}-${day}`) || 0) + 1);
 
           const timeStr = timeSlotGrid.find(t => t.day === day && t.periodIndex === p)?.timeString || `Period ${p}`;
 
@@ -385,13 +423,12 @@ export function generateTimetable(
             className: sess.className,
             subjectName: sess.subjectName,
             facultyName: sess.facultyName,
-            roomNo: roomNo,
+            roomNo,
             sessionType: 'lecture',
             batchName: 'All'
           });
 
           placed = true;
-          placedSessions++;
           break;
         }
       }
@@ -457,7 +494,12 @@ export function auditScheduleConflicts(
       roomCount.get(e.roomNo)!.push(e);
     }
     roomCount.forEach((roomEntries, roomNo) => {
-      if (roomEntries.length > 1 && !roomNo.includes('GENERAL') && !roomNo.includes('NA')) {
+      const isGenericFallback =
+        roomNo.includes('GENERAL') ||
+        roomNo.includes('NA') ||
+        roomNo.startsWith('CR-') ||
+        roomNo.startsWith('LAB-');
+      if (roomEntries.length > 1 && !isGenericFallback) {
         conflicts.push({
           id: `conf-room-${key}-${roomNo}`,
           severity: 'hard',

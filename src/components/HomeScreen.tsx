@@ -13,6 +13,42 @@ import {
   classifyClassYear,
   normalizeDepartmentCode
 } from '../utils/yearClassifier';
+import fullDeptMatrixImg from '../assets/images/full_department_matrix_dark_1796070438849.jpg';
+import fullClassGridImg from '../assets/images/full_class_timetable_dark_1796070437181.jpg';
+import fullLightExportImg from '../assets/images/full_export_timetable_light_1796070441726.jpg';
+
+const EXAMPLE_PREVIEWS = [
+  {
+    id: 'year-matrix',
+    tabLabel: 'Year & Lab Matrix',
+    title: 'Department & Academic Year Timetable (100% Populated)',
+    caption:
+      'Every morning lecture slot in cerulean blue and every afternoon parallel lab batch in neon rose across 1st–4th Year with zero empty gaps.',
+    meta: 'Department View · 1st–4th Year',
+    image: fullDeptMatrixImg,
+    alt: 'Fully populated dark-mode department weekly timetable organized by 1st, 2nd, 3rd, and 4th year tabs with zero empty slots'
+  },
+  {
+    id: 'class-grid',
+    tabLabel: 'Weekly Class Grid',
+    title: 'Weekly Class Schedule (Dark Theme)',
+    caption:
+      'Dense Monday–Saturday weekly schedule balancing core theory lectures, continuous 2-hour practical labs, and a fixed lunch break.',
+    meta: 'Class View · Lectures & 2-Hr Labs',
+    image: fullClassGridImg,
+    alt: 'Densely scheduled dark-mode weekly college timetable with cerulean blue lectures and neon rose lab blocks'
+  },
+  {
+    id: 'light-export',
+    tabLabel: 'Printable Sheet',
+    title: 'Export-Ready Timetable Sheet (Light Theme)',
+    caption:
+      'High-contrast alternating rows formatted for instant PDF, PNG, and multi-sheet Excel downloads across all working days.',
+    meta: 'Export Preview · PDF & Excel',
+    image: fullLightExportImg,
+    alt: 'Densely filled light-mode printable engineering college weekly timetable ready for PDF and Excel export'
+  }
+] as const;
 
 interface HomeScreenProps {
   classGroups: ClassGroup[];
@@ -36,6 +72,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenUpload
 }) => {
   const [now, setNow] = useState<Date>(() => new Date());
+  const [activeExampleId, setActiveExampleId] = useState<string>(EXAMPLE_PREVIEWS[0].id);
+  const activeExample =
+    EXAMPLE_PREVIEWS.find(item => item.id === activeExampleId) ?? EXAMPLE_PREVIEWS[0];
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 1000);
@@ -504,12 +543,196 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       </section>
 
-      {/* Quiet Footer */}
-      <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-[#D2DAE6] py-6 text-xs text-[#4F5969] dark:border-[#1D202B] dark:text-[#8D95A5]">
-        <span className="font-['Outfit'] font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
-          Timetable Studio
-        </span>
-        <span>Conflict-Free Academic Scheduling · Import-Only Workflow</span>
+      {/* Example Timetable Previews (Visual Demo Only — No Dummy Data Loaded) */}
+      <section className="border-t border-[#D2DAE6] py-14 dark:border-[#1D202B]">
+        <div className="mb-8 flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+          <div>
+            <p className="text-xs font-semibold tracking-wide text-[#D8116D] dark:text-[#FF3399]">
+              Visual Examples
+            </p>
+            <h2 className="mt-1.5 font-['Outfit'] text-2xl font-bold tracking-tight text-[#090A0F] dark:text-[#F5F7FA] sm:text-3xl">
+              Example Generated Timetables
+            </h2>
+            <p className="mt-1.5 max-w-2xl text-sm text-[#4F5969] dark:text-[#8D95A5]">
+              Preview how your weekly schedule will look once you import your Excel or CSV file.
+              These sample previews are visual only — your workspace stays completely clean until
+              you upload.
+            </p>
+          </div>
+
+          {/* Interactive Example View Switcher */}
+          <div className="flex flex-wrap items-center gap-1 self-start rounded-lg border border-[#D2DAE6] bg-[#EDF1F7] p-1 dark:border-[#1D202B] dark:bg-[#0A0B0F] lg:self-auto">
+            {EXAMPLE_PREVIEWS.map(item => {
+              const isSelected = item.id === activeExample.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveExampleId(item.id)}
+                  className={`h-9 shrink-0 whitespace-nowrap rounded-md px-3.5 text-xs font-semibold transition-colors ${
+                    isSelected
+                      ? 'bg-[#0077B6] text-white dark:bg-[#38B6FF] dark:text-[#030305]'
+                      : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+                  }`}
+                >
+                  {item.tabLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Featured Large Example Image */}
+        <div className="overflow-hidden rounded-2xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          <div className="aspect-video w-full overflow-hidden bg-[#06070B]">
+            <img
+              src={activeExample.image}
+              alt={activeExample.alt}
+              className="h-full w-full object-cover object-top"
+            />
+          </div>
+
+          <div className="flex flex-col justify-between gap-4 border-t border-[#D2DAE6] px-5 py-4 dark:border-[#1D202B] sm:flex-row sm:items-center sm:px-6">
+            <div>
+              <div className="text-xs font-medium text-[#4F5969] dark:text-[#8D95A5]">
+                {activeExample.meta}
+              </div>
+              <h3 className="mt-0.5 font-['Outfit'] text-lg font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                {activeExample.title}
+              </h3>
+              <p className="mt-1 text-sm text-[#4F5969] dark:text-[#8D95A5]">
+                {activeExample.caption}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex h-10 shrink-0 items-center gap-2 self-start whitespace-nowrap rounded-lg bg-[#0077B6] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF] sm:self-center"
+            >
+              <Upload size={14} />
+              <span>Generate Yours</span>
+            </button>
+          </div>
+        </div>
+
+        {/* 3-Card Example Thumbnail Strip */}
+        <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+          {EXAMPLE_PREVIEWS.map(item => {
+            const isSelected = item.id === activeExample.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveExampleId(item.id)}
+                className={`group overflow-hidden rounded-xl border text-left transition-colors ${
+                  isSelected
+                    ? 'border-[#0077B6] bg-white ring-1 ring-[#0077B6]/30 dark:border-[#38B6FF] dark:bg-[#0A0B0F] dark:ring-[#38B6FF]/30'
+                    : 'border-[#D2DAE6] bg-white hover:border-[#0077B6]/70 dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:hover:border-[#38B6FF]/70'
+                }`}
+              >
+                <div className="aspect-video w-full overflow-hidden border-b border-[#D2DAE6] bg-[#06070B] dark:border-[#1D202B]">
+                  <img
+                    src={item.image}
+                    alt={item.alt}
+                    loading="lazy"
+                    className="h-full w-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                </div>
+                <div className="p-4">
+                  <div className="text-[11px] font-medium text-[#4F5969] dark:text-[#8D95A5]">
+                    {item.meta}
+                  </div>
+                  <div
+                    className={`mt-1 font-['Outfit'] text-sm font-semibold ${
+                      isSelected
+                        ? 'text-[#0077B6] dark:text-[#38B6FF]'
+                        : 'text-[#090A0F] group-hover:text-[#0077B6] dark:text-[#F5F7FA] dark:group-hover:text-[#38B6FF]'
+                    }`}
+                  >
+                    {item.title}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Structured Footer */}
+      <footer className="border-t border-[#D2DAE6] py-12 dark:border-[#1D202B]">
+        <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+          {/* Brand & Summary */}
+          <div className="md:col-span-5">
+            <div className="font-['Outfit'] text-lg font-bold tracking-tight text-[#090A0F] dark:text-[#F5F7FA]">
+              Timetable Studio
+            </div>
+            <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-[#4F5969] dark:text-[#8D95A5]">
+              Automatic conflict-free academic timetable generator organized by department,
+              academic year, and class — built directly from your Excel or CSV workload sheets.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-[#D8116D] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#B50D5B] dark:bg-[#FF1F8E] dark:hover:bg-[#FF3D9D]"
+            >
+              <Upload size={14} />
+              <span>Import Excel / CSV</span>
+            </button>
+          </div>
+
+          {/* Workspace Links */}
+          <div className="md:col-span-3">
+            <h3 className="text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">Workspace</h3>
+            <ul className="mt-3 space-y-2.5 text-sm">
+              <li>
+                <button
+                  type="button"
+                  onClick={onGetStarted}
+                  className="text-[#4F5969] transition-colors hover:text-[#0077B6] dark:text-[#8D95A5] dark:hover:text-[#38B6FF]"
+                >
+                  Weekly Schedule
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={onOpenYearDirectory}
+                  className="text-[#4F5969] transition-colors hover:text-[#0077B6] dark:text-[#8D95A5] dark:hover:text-[#38B6FF]"
+                >
+                  Classes by Year
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={onOpenUpload}
+                  className="text-[#4F5969] transition-colors hover:text-[#0077B6] dark:text-[#8D95A5] dark:hover:text-[#38B6FF]"
+                >
+                  Import Workbook
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          {/* Core Capabilities */}
+          <div className="md:col-span-4">
+            <h3 className="text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+              Scheduling Capabilities
+            </h3>
+            <ul className="mt-3 space-y-2.5 text-sm text-[#4F5969] dark:text-[#8D95A5]">
+              <li>Department → Year → Class cascading filters</li>
+              <li>Zero faculty clashes &amp; continuous 2-hour lab blocks</li>
+              <li>Local Save Table library for quick restore</li>
+              <li>One-click Excel (.xlsx), PDF, and PNG downloads</li>
+            </ul>
+          </div>
+        </div>
+
+        <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-[#D2DAE6] pt-6 text-xs text-[#4F5969] dark:border-[#1D202B] dark:text-[#8D95A5]">
+          <span>© {now.getFullYear()} Timetable Studio. All rights reserved.</span>
+          <span>Import-Only Academic Scheduler · Dark &amp; Light Themes</span>
+        </div>
       </footer>
     </div>
   );
