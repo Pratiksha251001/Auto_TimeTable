@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search, Trash2, X } from 'lucide-react';
+import { Search, Trash2, Upload, X } from 'lucide-react';
 import {
   ClassGroup,
   Faculty,
@@ -25,6 +25,7 @@ interface DataManagementProps {
   generationResult: GenerationResult | null;
   isGenerating: boolean;
   onReGenerate: () => void;
+  onOpenUpload: () => void;
   onUpdateAllocations: (allocs: SubjectAllocation[]) => void;
   onUpdateRooms: (rooms: Room[]) => void;
 }
@@ -37,6 +38,7 @@ export const DataManagement: React.FC<DataManagementProps> = ({
   generationResult,
   isGenerating,
   onReGenerate,
+  onOpenUpload,
   onUpdateAllocations
 }) => {
   const [activeTab, setActiveTab] = useState<'allocations' | 'faculty' | 'rooms'>('allocations');
@@ -151,19 +153,44 @@ export const DataManagement: React.FC<DataManagementProps> = ({
           <span className="text-[#D8116D] dark:text-[#FF1F8E]">&amp; Audit</span>
         </h1>
         <p className="mt-1.5 text-sm text-[#4F5969] dark:text-[#8D95A5]">
-          Review schedule conflicts and filter workloads by department, academic year, and class.
+          {allocations.length === 0 && faculty.length === 0 && rooms.length === 0
+            ? 'Import your Excel or CSV workbook to inspect subject loads, faculty, rooms, and conflict checks.'
+            : 'Review schedule conflicts and filter workloads by department, academic year, and class.'}
         </p>
       </div>
 
-      {/* Conflict Audit Section */}
-      <ConflictAudit
-        generationResult={generationResult}
-        onReGenerate={onReGenerate}
-        isGenerating={isGenerating}
-      />
+      {allocations.length === 0 && faculty.length === 0 && rooms.length === 0 ? (
+        <section className="rounded-xl border border-[#D2DAE6] bg-white px-6 py-16 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          <p className="text-xs font-semibold tracking-wide text-[#0077B6] dark:text-[#38B6FF]">
+            No Data Loaded
+          </p>
+          <h2 className="mt-2 font-['Outfit'] text-2xl font-bold text-[#090A0F] dark:text-[#F5F7FA]">
+            Import Your Workbook to Inspect Data &amp; Audit
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#4F5969] dark:text-[#8D95A5]">
+            Once you upload an Excel or CSV sheet, all subjects, faculty workloads, classrooms,
+            labs, and automated conflict diagnostics will appear here.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenUpload}
+            className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-[#0077B6] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+          >
+            <Upload size={16} />
+            <span>Import Excel / CSV</span>
+          </button>
+        </section>
+      ) : (
+        <>
+          {/* Conflict Audit Section */}
+          <ConflictAudit
+            generationResult={generationResult}
+            onReGenerate={onReGenerate}
+            isGenerating={isGenerating}
+          />
 
-      {/* Directory Container */}
-      <section className="overflow-hidden rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          {/* Directory Container */}
+          <section className="overflow-hidden rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
         {/* Tabs & Cascading Filters: Department -> Year -> Class */}
         <div className="flex flex-col gap-3 border-b border-[#D2DAE6] p-4 dark:border-[#1D202B] xl:flex-row xl:items-center xl:justify-between">
           {/* Sub-Tabs */}
@@ -503,6 +530,8 @@ export const DataManagement: React.FC<DataManagementProps> = ({
           )}
         </div>
       </section>
+        </>
+      )}
     </main>
   );
 };

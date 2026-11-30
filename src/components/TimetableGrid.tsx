@@ -21,7 +21,8 @@ import {
   Faculty,
   GenerationResult,
   Room,
-  ScheduleEntry
+  ScheduleEntry,
+  SubjectAllocation
 } from '../types/timetable';
 import { getStandardTimeSlots } from '../utils/aiSolver';
 import {
@@ -44,9 +45,14 @@ export interface SavedTimetableRecord {
   savedAt: string;
   result: GenerationResult;
   settings: ConstraintSettings;
+  rooms?: Room[];
+  faculty?: Faculty[];
+  classGroups?: ClassGroup[];
+  allocations?: SubjectAllocation[];
 }
 
 interface TimetableGridProps {
+  hasData: boolean;
   generationResult: GenerationResult | null;
   isGenerating: boolean;
   onGenerate: () => void;
@@ -74,6 +80,7 @@ type ViewMode = 'class' | 'faculty' | 'room' | 'master';
 type SessionFilter = 'all' | 'lecture' | 'practical';
 
 export const TimetableGrid: React.FC<TimetableGridProps> = ({
+  hasData,
   generationResult,
   isGenerating,
   onGenerate,
@@ -208,18 +215,24 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   useEffect(() => {
     if (filteredClasses.length > 0 && !filteredClasses.some(c => c.name === selectedClass)) {
       onSelectClass(filteredClasses[0].name);
+    } else if (filteredClasses.length === 0 && selectedClass !== '') {
+      onSelectClass('');
     }
   }, [filteredClasses, selectedClass, onSelectClass]);
 
   useEffect(() => {
     if (filteredFaculty.length > 0 && !filteredFaculty.some(f => f.name === selectedFaculty)) {
       setSelectedFaculty(filteredFaculty[0].name);
+    } else if (filteredFaculty.length === 0 && selectedFaculty !== '') {
+      setSelectedFaculty('');
     }
   }, [filteredFaculty, selectedFaculty]);
 
   useEffect(() => {
     if (filteredRooms.length > 0 && !filteredRooms.some(r => r.roomNo === selectedRoom)) {
       setSelectedRoom(filteredRooms[0].roomNo);
+    } else if (filteredRooms.length === 0 && selectedRoom !== '') {
+      setSelectedRoom('');
     }
   }, [filteredRooms, selectedRoom]);
 
@@ -365,38 +378,46 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       <div className="mb-6 flex flex-col justify-between gap-4 border-b border-[#D2DAE6] pb-5 dark:border-[#1D202B] lg:flex-row lg:items-end">
         <div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
-            <span>{departments.length} Departments</span>
-            <span aria-hidden="true">·</span>
-            <span>{classGroups.length} Classes</span>
-            <span aria-hidden="true">·</span>
-            <span>{faculty.length} Faculty</span>
-            <span aria-hidden="true">·</span>
-            {hasGenerated ? (
-              <button
-                type="button"
-                onClick={onOpenAudit}
-                className={`inline-flex items-center gap-1.5 font-medium transition-colors ${
-                  hardConflictsCount === 0
-                    ? 'text-[#0077B6] hover:underline dark:text-[#38B6FF]'
-                    : 'text-[#D8116D] hover:underline dark:text-[#FF3399]'
-                }`}
-              >
-                {hardConflictsCount === 0 ? (
-                  <>
-                    <CheckCircle2 size={13} />
-                    <span>Conflict-Free</span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle size={13} />
-                    <span>{hardConflictsCount} Conflicts</span>
-                  </>
-                )}
-              </button>
-            ) : (
+            {!hasData ? (
               <span className="font-medium text-[#4F5969] dark:text-[#8D95A5]">
-                Not generated yet
+                No workbook imported yet · Upload an Excel or CSV file to generate
               </span>
+            ) : (
+              <>
+                <span>{departments.length} Departments</span>
+                <span aria-hidden="true">·</span>
+                <span>{classGroups.length} Classes</span>
+                <span aria-hidden="true">·</span>
+                <span>{faculty.length} Faculty</span>
+                <span aria-hidden="true">·</span>
+                {hasGenerated ? (
+                  <button
+                    type="button"
+                    onClick={onOpenAudit}
+                    className={`inline-flex items-center gap-1.5 font-medium transition-colors ${
+                      hardConflictsCount === 0
+                        ? 'text-[#0077B6] hover:underline dark:text-[#38B6FF]'
+                        : 'text-[#D8116D] hover:underline dark:text-[#FF3399]'
+                    }`}
+                  >
+                    {hardConflictsCount === 0 ? (
+                      <>
+                        <CheckCircle2 size={13} />
+                        <span>Conflict-Free</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertTriangle size={13} />
+                        <span>{hardConflictsCount} Conflicts</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <span className="font-medium text-[#4F5969] dark:text-[#8D95A5]">
+                    Not generated yet
+                  </span>
+                )}
+              </>
             )}
           </div>
 
@@ -582,8 +603,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         </div>
       </div>
 
-      {/* Cascading Filter Panel: 1. Department -> 2. Year -> 3. Class */}
-      <section className="mb-6 rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+      {/* Cascading Filter Panel: only shown once workbook data is imported */}
+      {hasData && (
+        <section className="mb-6 rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
         {/* Step 1: Department Filter Bar + View Mode Switcher */}
         <div className="flex flex-col gap-3 p-3.5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -849,9 +871,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             </button>
           )}
         </div>
-      </section>
+        </section>
+      )}
 
-      {/* Main Content Area: Generate-on-Click State OR Generated Timetable */}
+      {/* Main Content Area: Generating / No Data Yet / Generate-on-Click / Generated Timetable */}
       {isGenerating ? (
         <section className="flex flex-col items-center justify-center rounded-xl border border-[#D2DAE6] bg-white px-6 py-20 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
           <RefreshCw
@@ -866,6 +889,74 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             {classGroups.length} classes.
           </p>
         </section>
+      ) : !hasData ? (
+        <section className="rounded-xl border border-[#D2DAE6] bg-white px-6 py-16 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          <p className="text-xs font-semibold tracking-wide text-[#0077B6] dark:text-[#38B6FF]">
+            Import-Only Workspace
+          </p>
+          <h2 className="mt-2 font-['Outfit'] text-2xl font-bold text-[#090A0F] dark:text-[#F5F7FA] sm:text-3xl">
+            Import Your Excel or CSV Sheet to Generate
+          </h2>
+          <p className="mx-auto mt-2.5 max-w-lg text-sm text-[#4F5969] dark:text-[#8D95A5]">
+            No dummy timetable is loaded. Upload your college workload workbook, pick your
+            department, and the conflict-free weekly schedule will generate automatically — ready
+            to filter, save, and download.
+          </p>
+
+          <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-[#0077B6] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+            >
+              <Upload size={16} />
+              <span>Import Excel / CSV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-[#F6F8FB] px-5 text-sm font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#050608] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
+            >
+              <SlidersHorizontal size={15} />
+              <span>Configure Rules</span>
+            </button>
+          </div>
+
+          {savedTimetables.length > 0 && (
+            <div className="mx-auto mt-10 max-w-2xl border-t border-[#E2E8F0] pt-6 text-left dark:border-[#1D202B]">
+              <div className="mb-3 flex items-center justify-between text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Bookmark size={13} className="text-[#D8116D] dark:text-[#FF3399]" />
+                  <span>Or Open a Saved Timetable</span>
+                </span>
+                <span className="font-mono tabular-nums">{savedTimetables.length} available</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {savedTimetables.slice(0, 4).map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onLoadSavedTimetable(item)}
+                    className="flex items-center justify-between rounded-lg border border-[#D2DAE6] bg-[#F6F8FB] px-3.5 py-2.5 text-left transition-colors hover:border-[#0077B6] hover:bg-white dark:border-[#1D202B] dark:bg-[#050608] dark:hover:border-[#38B6FF] dark:hover:bg-[#11131C]"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                        {item.name}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                        {item.savedAt}
+                      </div>
+                    </div>
+                    <span className="ml-2 shrink-0 text-xs font-semibold text-[#0077B6] dark:text-[#38B6FF]">
+                      Open
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       ) : !hasGenerated ? (
         <section className="rounded-xl border border-[#D2DAE6] bg-white px-6 py-16 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
           <p className="text-xs font-semibold tracking-wide text-[#0077B6] dark:text-[#38B6FF]">
@@ -875,7 +966,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             Click Generate to Build Your Timetable
           </h2>
           <p className="mx-auto mt-2.5 max-w-lg text-sm text-[#4F5969] dark:text-[#8D95A5]">
-            Your filters are ready for{' '}
+            Your imported data is ready for{' '}
             <strong className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
               {activeTitle}
             </strong>{' '}
@@ -899,7 +990,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               className="inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-[#D2DAE6] bg-[#F6F8FB] px-5 text-sm font-medium text-[#090A0F] transition-colors hover:border-[#0077B6] hover:text-[#0077B6] dark:border-[#1D202B] dark:bg-[#050608] dark:text-[#F5F7FA] dark:hover:border-[#38B6FF] dark:hover:text-[#38B6FF]"
             >
               <Upload size={15} />
-              <span>Import Custom Excel</span>
+              <span>Import Another File</span>
             </button>
           </div>
 

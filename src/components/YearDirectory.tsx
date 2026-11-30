@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Search, X } from 'lucide-react';
+import { ArrowRight, Search, Upload, X } from 'lucide-react';
 import { ClassGroup, ScheduleEntry } from '../types/timetable';
 import {
   AcademicYearKey,
@@ -17,6 +17,7 @@ interface YearDirectoryProps {
   selectedYear: AcademicYearKey;
   onSelectYear: (year: AcademicYearKey) => void;
   onOpenClassSchedule: (className: string, year: AcademicYearKey, dept: string) => void;
+  onOpenUpload: () => void;
 }
 
 export const YearDirectory: React.FC<YearDirectoryProps> = ({
@@ -26,7 +27,8 @@ export const YearDirectory: React.FC<YearDirectoryProps> = ({
   onSelectDept,
   selectedYear,
   onSelectYear,
-  onOpenClassSchedule
+  onOpenClassSchedule,
+  onOpenUpload
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
@@ -126,21 +128,48 @@ export const YearDirectory: React.FC<YearDirectoryProps> = ({
             <span className="text-[#D8116D] dark:text-[#FF1F8E]">by Year</span>
           </h1>
           <p className="mt-1.5 text-sm text-[#4F5969] dark:text-[#8D95A5]">
-            Filter by department, then academic year, and click any class to open its timetable.
+            {classGroups.length === 0
+              ? 'Import your college Excel or CSV file to browse classes grouped by department and academic year.'
+              : 'Filter by department, then academic year, and click any class to open its timetable.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-3 text-xs text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
-          <span>{totalMatching} classes shown</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-medium text-[#0077B6] dark:text-[#38B6FF]">Lectures</span>
-          <span aria-hidden="true">/</span>
-          <span className="font-medium text-[#D8116D] dark:text-[#FF3399]">Labs</span>
-        </div>
+        {classGroups.length > 0 && (
+          <div className="flex items-center gap-3 text-xs text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+            <span>{totalMatching} classes shown</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-medium text-[#0077B6] dark:text-[#38B6FF]">Lectures</span>
+            <span aria-hidden="true">/</span>
+            <span className="font-medium text-[#D8116D] dark:text-[#FF3399]">Labs</span>
+          </div>
+        )}
       </div>
 
-      {/* Cascading Filters: Department -> Year -> Search */}
-      <div className="mb-8 rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+      {classGroups.length === 0 ? (
+        <section className="rounded-xl border border-[#D2DAE6] bg-white px-6 py-16 text-center shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
+          <p className="text-xs font-semibold tracking-wide text-[#0077B6] dark:text-[#38B6FF]">
+            No Workbook Imported
+          </p>
+          <h2 className="mt-2 font-['Outfit'] text-2xl font-bold text-[#090A0F] dark:text-[#F5F7FA]">
+            Import an Excel or CSV File to View Classes
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#4F5969] dark:text-[#8D95A5]">
+            No sample classes are preloaded. Upload your workload sheet and we will automatically
+            group every class into 1st, 2nd, 3rd, and 4th Year and generate its schedule.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenUpload}
+            className="mt-6 inline-flex h-11 items-center gap-2 rounded-lg bg-[#0077B6] px-6 text-sm font-semibold text-white transition-colors hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+          >
+            <Upload size={16} />
+            <span>Import Excel / CSV</span>
+          </button>
+        </section>
+      ) : (
+        <>
+          {/* Cascading Filters: Department -> Year -> Search */}
+          <div className="mb-8 rounded-xl border border-[#D2DAE6] bg-white shadow-xs dark:border-[#1D202B] dark:bg-[#0A0B0F] dark:shadow-none">
         {/* Step 1: Department */}
         <div className="flex flex-wrap items-center gap-1.5 p-3.5">
           <span className="mr-1.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
@@ -349,6 +378,8 @@ export const YearDirectory: React.FC<YearDirectoryProps> = ({
             );
           })}
         </div>
+      )}
+        </>
       )}
     </main>
   );

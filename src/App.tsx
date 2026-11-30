@@ -9,13 +9,6 @@ import { YearDirectory } from './components/YearDirectory';
 import { UploadModal } from './components/UploadModal';
 
 import {
-  defaultAllocations,
-  defaultClassGroups,
-  defaultFaculty,
-  defaultRooms
-} from './data/defaultData';
-
-import {
   ClassGroup,
   ConstraintSettings,
   Faculty,
@@ -73,17 +66,17 @@ export const App: React.FC = () => {
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   };
 
-  // Start on Front Home Screen; timetable generates only after user clicks Generate
+  // Start on Front Home Screen with zero dummy data; populate and generate only when imported
   const [activePage, setActivePage] = useState<ActivePage>('home');
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
   const [selectedYear, setSelectedYear] = useState<AcademicYearKey>('ALL');
-  const [selectedClass, setSelectedClass] = useState<string>(defaultClassGroups[0]?.name || '');
+  const [selectedClass, setSelectedClass] = useState<string>('');
 
-  // Datasets
-  const [rooms, setRooms] = useState<Room[]>(defaultRooms);
-  const [faculty, setFaculty] = useState<Faculty[]>(defaultFaculty);
-  const [classGroups, setClassGroups] = useState<ClassGroup[]>(defaultClassGroups);
-  const [allocations, setAllocations] = useState<SubjectAllocation[]>(defaultAllocations);
+  // Datasets (empty until user imports an Excel / CSV file or opens a saved table)
+  const [rooms, setRooms] = useState<Room[]>([]);
+  const [faculty, setFaculty] = useState<Faculty[]>([]);
+  const [classGroups, setClassGroups] = useState<ClassGroup[]>([]);
+  const [allocations, setAllocations] = useState<SubjectAllocation[]>([]);
 
   // Solver Settings
   const [settings, setSettings] = useState<ConstraintSettings>({
@@ -146,7 +139,16 @@ export const App: React.FC = () => {
     []
   );
 
+  const hasData =
+    allocations.length > 0 ||
+    classGroups.length > 0 ||
+    (generationResult !== null && generationResult.schedule.length > 0);
+
   const handleRunSolver = useCallback(() => {
+    if (allocations.length === 0) {
+      setIsUploadOpen(true);
+      return;
+    }
     setActivePage('schedule');
     runSolverWith(allocations, rooms, settings, true);
   }, [allocations, rooms, settings, runSolverWith]);
@@ -164,7 +166,11 @@ export const App: React.FC = () => {
       name: label,
       savedAt: timestamp,
       result: generationResult,
-      settings
+      settings,
+      rooms,
+      faculty,
+      classGroups,
+      allocations
     };
     persistSavedTables([newRecord, ...savedTimetables].slice(0, 12));
   };
@@ -172,6 +178,74 @@ export const App: React.FC = () => {
   const handleLoadSavedTimetable = (record: SavedTimetableRecord) => {
     setSettings(record.settings);
     setGenerationResult(record.result);
+
+    let restoredClasses = record.classGroups;
+    let restoredFaculty = record.faculty;
+    let restoredRooms = record.rooms;
+
+    if (!restoredClasses || restoredClasses.length === 0) {
+      const classMap = new Map<string, ClassGroup>();
+      for (const entry of record.result.schedule) {
+        if (!classMap.has(entry.className)) {
+          classMap.set(entry.className, {
+            id: `cls-${entry.className}`,
+            name: entry.className,
+            department: entry.department,
+            batches: entry.batchName ? [entry.batchName] : []
+          });
+        } else if (entry.batchName) {
+          const existing = classMap.get(entry.className)!;
+          if (!existing.batches.includes(entry.batchName)) {
+            existing.batches.push(entry.batchName);
+          }
+        }
+      }
+      restoredClasses = Array.from(classMap.values());
+    }
+
+    if (!restoredFaculty || restoredFaculty.length === 0) {
+      const facultyMap = new Map<string, Faculty>();
+      for (const entry of record.result.schedule) {
+        if (!facultyMap.has(entry.facultyName)) {
+          facultyMap.set(entry.facultyName, {
+            id: `fac-${entry.facultyName}`,
+            name: entry.facultyName,
+            department: entry.department,
+            totalLoad: 1
+          });
+        } else {
+          facultyMap.get(entry.facultyName)!.totalLoad += 1;
+        }
+      }
+      restoredFaculty = Array.from(facultyMap.values());
+    }
+
+    if (!restoredRooms || restoredRooms.length === 0) {
+      const roomMap = new Map<string, Room>();
+      for (const entry of record.result.schedule) {
+        if (!roomMap.has(entry.roomNo)) {
+          roomMap.set(entry.roomNo, {
+            id: `room-${entry.roomNo}`,
+            roomNo: entry.roomNo,
+            name: '',
+            type: entry.sessionType === 'practical' ? 'lab' : 'classroom',
+            floor: '',
+            department: entry.department
+          });
+        }
+      }
+      restoredRooms = Array.from(roomMap.values());
+    }
+
+    setClassGroups(restoredClasses);
+    setFaculty(restoredFaculty);
+    setRooms(restoredRooms);
+    if (record.allocations) {
+      setAllocations(record.allocations);
+    }
+    setSelectedDept('ALL');
+    setSelectedYear('ALL');
+    setSelectedClass(restoredClasses[0]?.name || '');
     setActivePage('schedule');
   };
 
@@ -186,16 +260,20 @@ export const App: React.FC = () => {
     setAllocations(data.allocations);
     setSelectedDept('ALL');
     setSelectedYear('ALL');
-    if (data.classGroups.length > 0) {
-      setSelectedClass(data.classGroups[0].name);
-    }
-    setGenerationResult(null);
+    setSelectedClass(data.classGroups[0]?.name || '');
     setActivePage('schedule');
+    if (data.allocations.length > 0) {
+      runSolverWith(data.allocations, data.rooms, settings, true);
+    } else {
+      setGenerationResult(null);
+    }
   };
 
   const handleUpdateAllocations = (updated: SubjectAllocation[]) => {
     setAllocations(updated);
-    if (generationResult) {
+    if (updated.length === 0) {
+      setGenerationResult(null);
+    } else if (generationResult) {
       runSolverWith(updated, rooms, settings, false);
     }
   };
@@ -222,8 +300,10 @@ export const App: React.FC = () => {
       <Header
         activePage={activePage}
         onChangePage={setActivePage}
+        hasData={hasData}
         isGenerating={isGenerating}
         onGenerate={handleRunSolver}
+        onOpenUpload={() => setIsUploadOpen(true)}
         conflictCount={generationResult?.hardConflictsCount || 0}
         theme={theme}
         onToggleTheme={handleToggleTheme}
@@ -244,6 +324,7 @@ export const App: React.FC = () => {
 
       {activePage === 'schedule' && (
         <TimetableGrid
+          hasData={hasData}
           generationResult={generationResult}
           isGenerating={isGenerating}
           onGenerate={handleRunSolver}
@@ -279,6 +360,7 @@ export const App: React.FC = () => {
           selectedYear={selectedYear}
           onSelectYear={setSelectedYear}
           onOpenClassSchedule={handleOpenClassFromDirectory}
+          onOpenUpload={() => setIsUploadOpen(true)}
         />
       )}
 
@@ -291,6 +373,7 @@ export const App: React.FC = () => {
           generationResult={generationResult}
           isGenerating={isGenerating}
           onReGenerate={handleRunSolver}
+          onOpenUpload={() => setIsUploadOpen(true)}
           onUpdateAllocations={handleUpdateAllocations}
           onUpdateRooms={setRooms}
         />

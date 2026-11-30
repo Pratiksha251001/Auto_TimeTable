@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Moon, RefreshCw, Sun } from 'lucide-react';
+import { ArrowRight, Moon, RefreshCw, Sun, Upload } from 'lucide-react';
 
 export type ActivePage = 'home' | 'schedule' | 'years' | 'data';
 export type ThemeMode = 'dark' | 'light';
@@ -7,8 +7,10 @@ export type ThemeMode = 'dark' | 'light';
 interface HeaderProps {
   activePage: ActivePage;
   onChangePage: (page: ActivePage) => void;
+  hasData: boolean;
   isGenerating: boolean;
   onGenerate: () => void;
+  onOpenUpload: () => void;
   conflictCount: number;
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -17,8 +19,10 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   activePage,
   onChangePage,
+  hasData,
   isGenerating,
   onGenerate,
+  onOpenUpload,
   conflictCount,
   theme,
   onToggleTheme
@@ -98,13 +102,22 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-          {activePage === 'home' ? (
+          {!hasData ? (
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[#0077B6] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
+            >
+              <Upload size={15} />
+              <span>Import Excel</span>
+            </button>
+          ) : activePage === 'home' ? (
             <button
               type="button"
               onClick={() => onChangePage('schedule')}
               className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[#0077B6] px-4 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#005F92] dark:bg-[#38B6FF] dark:text-[#030305] dark:hover:bg-[#5EC5FF]"
             >
-              <span>Get Started</span>
+              <span>Open Schedule</span>
               <ArrowRight size={15} />
             </button>
           ) : (
