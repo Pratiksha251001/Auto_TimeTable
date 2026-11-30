@@ -1,0 +1,6 @@
+node_modules/
+dist/
+__pycache__/
+*.py[cod]
+parsed_excel_data.json
+TIME TABLE REQUIRED DATA*.xlsx
