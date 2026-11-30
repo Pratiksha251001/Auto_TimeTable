@@ -7,6 +7,7 @@ import { DataManagement } from './components/DataManagement';
 import { SavedTimetableRecord, TimetableGrid } from './components/TimetableGrid';
 import { YearDirectory } from './components/YearDirectory';
 import { UploadModal } from './components/UploadModal';
+import { NetworkBackground } from './components/NetworkBackground';
 
 import {
   ClassGroup,
@@ -296,106 +297,110 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#E8ECF2] text-[#090A0F] transition-colors duration-200 dark:bg-[#030305] dark:text-[#F5F7FA]">
-      <Header
-        activePage={activePage}
-        onChangePage={setActivePage}
-        hasData={hasData}
-        isGenerating={isGenerating}
-        onGenerate={handleRunSolver}
-        onOpenUpload={() => setIsUploadOpen(true)}
-        conflictCount={generationResult?.hardConflictsCount || 0}
-        theme={theme}
-        onToggleTheme={handleToggleTheme}
-      />
+    <div className="relative min-h-screen bg-[#E8ECF2] text-[#090A0F] transition-colors duration-200 dark:bg-[#030305] dark:text-[#F5F7FA]">
+      <NetworkBackground theme={theme} />
 
-      {activePage === 'home' && (
-        <HomeScreen
-          classGroups={classGroups}
-          facultyCount={faculty.length}
-          roomCount={rooms.length}
-          generationResult={generationResult}
-          onGetStarted={() => setActivePage('schedule')}
-          onSelectYearAndStart={handleSelectYearFromHome}
-          onOpenYearDirectory={() => setActivePage('years')}
-          onOpenUpload={() => setIsUploadOpen(true)}
-        />
-      )}
-
-      {activePage === 'schedule' && (
-        <TimetableGrid
+      <div className="relative z-10">
+        <Header
+          activePage={activePage}
+          onChangePage={setActivePage}
           hasData={hasData}
-          generationResult={generationResult}
           isGenerating={isGenerating}
           onGenerate={handleRunSolver}
+          onOpenUpload={() => setIsUploadOpen(true)}
+          conflictCount={generationResult?.hardConflictsCount || 0}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+        />
+
+        {activePage === 'home' && (
+          <HomeScreen
+            classGroups={classGroups}
+            facultyCount={faculty.length}
+            roomCount={rooms.length}
+            generationResult={generationResult}
+            onGetStarted={() => setActivePage('schedule')}
+            onSelectYearAndStart={handleSelectYearFromHome}
+            onOpenYearDirectory={() => setActivePage('years')}
+            onOpenUpload={() => setIsUploadOpen(true)}
+          />
+        )}
+
+        {activePage === 'schedule' && (
+          <TimetableGrid
+            hasData={hasData}
+            generationResult={generationResult}
+            isGenerating={isGenerating}
+            onGenerate={handleRunSolver}
+            settings={settings}
+            classGroups={classGroups}
+            faculty={faculty}
+            rooms={rooms}
+            selectedDept={selectedDept}
+            onSelectDept={setSelectedDept}
+            selectedYear={selectedYear}
+            onSelectYear={setSelectedYear}
+            selectedClass={selectedClass}
+            onSelectClass={setSelectedClass}
+            savedTimetables={savedTimetables}
+            onSaveTimetable={handleSaveTimetable}
+            onLoadSavedTimetable={handleLoadSavedTimetable}
+            onDeleteSavedTimetable={handleDeleteSavedTimetable}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenUpload={() => setIsUploadOpen(true)}
+            onExportAllExcel={() =>
+              generationResult && exportToExcel(generationResult.schedule, settings)
+            }
+            onOpenAudit={() => setActivePage('data')}
+          />
+        )}
+
+        {activePage === 'years' && (
+          <YearDirectory
+            classGroups={classGroups}
+            schedule={generationResult?.schedule || []}
+            selectedDept={selectedDept}
+            onSelectDept={setSelectedDept}
+            selectedYear={selectedYear}
+            onSelectYear={setSelectedYear}
+            onOpenClassSchedule={handleOpenClassFromDirectory}
+            onOpenUpload={() => setIsUploadOpen(true)}
+          />
+        )}
+
+        {activePage === 'data' && (
+          <DataManagement
+            faculty={faculty}
+            allocations={allocations}
+            rooms={rooms}
+            classGroups={classGroups}
+            generationResult={generationResult}
+            isGenerating={isGenerating}
+            onReGenerate={handleRunSolver}
+            onOpenUpload={() => setIsUploadOpen(true)}
+            onUpdateAllocations={handleUpdateAllocations}
+            onUpdateRooms={setRooms}
+          />
+        )}
+
+        <GeneratorControls
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
           settings={settings}
-          classGroups={classGroups}
-          faculty={faculty}
-          rooms={rooms}
-          selectedDept={selectedDept}
-          onSelectDept={setSelectedDept}
-          selectedYear={selectedYear}
-          onSelectYear={setSelectedYear}
-          selectedClass={selectedClass}
-          onSelectClass={setSelectedClass}
-          savedTimetables={savedTimetables}
-          onSaveTimetable={handleSaveTimetable}
-          onLoadSavedTimetable={handleLoadSavedTimetable}
-          onDeleteSavedTimetable={handleDeleteSavedTimetable}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onOpenUpload={() => setIsUploadOpen(true)}
-          onExportAllExcel={() =>
-            generationResult && exportToExcel(generationResult.schedule, settings)
-          }
-          onOpenAudit={() => setActivePage('data')}
+          onSaveSettings={newSettings => {
+            setSettings(newSettings);
+            if (generationResult) {
+              runSolverWith(allocations, rooms, newSettings, true);
+            }
+          }}
         />
-      )}
 
-      {activePage === 'years' && (
-        <YearDirectory
-          classGroups={classGroups}
-          schedule={generationResult?.schedule || []}
-          selectedDept={selectedDept}
-          onSelectDept={setSelectedDept}
-          selectedYear={selectedYear}
-          onSelectYear={setSelectedYear}
-          onOpenClassSchedule={handleOpenClassFromDirectory}
-          onOpenUpload={() => setIsUploadOpen(true)}
+        <UploadModal
+          isOpen={isUploadOpen}
+          onClose={() => setIsUploadOpen(false)}
+          onDataLoaded={handleUploadedData}
         />
-      )}
-
-      {activePage === 'data' && (
-        <DataManagement
-          faculty={faculty}
-          allocations={allocations}
-          rooms={rooms}
-          classGroups={classGroups}
-          generationResult={generationResult}
-          isGenerating={isGenerating}
-          onReGenerate={handleRunSolver}
-          onOpenUpload={() => setIsUploadOpen(true)}
-          onUpdateAllocations={handleUpdateAllocations}
-          onUpdateRooms={setRooms}
-        />
-      )}
-
-      <GeneratorControls
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        settings={settings}
-        onSaveSettings={newSettings => {
-          setSettings(newSettings);
-          if (generationResult) {
-            runSolverWith(allocations, rooms, newSettings, true);
-          }
-        }}
-      />
-
-      <UploadModal
-        isOpen={isUploadOpen}
-        onClose={() => setIsUploadOpen(false)}
-        onDataLoaded={handleUploadedData}
-      />
+      </div>
     </div>
   );
 };
