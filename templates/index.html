@@ -11,7 +11,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- SheetJS & Export libraries -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
@@ -171,7 +171,7 @@
             AI Timetable Studio
           </h1>
           <p style="font-size: 0.8rem; color: var(--text-secondary);">
-            Automatic Conflict-Free College Timetable Generator (09:15 AM - 05:30 PM)
+            CSP Four-Year Timetable Generator (09:15 AM - 04:15 PM)
           </p>
         </div>
       </div>
@@ -189,8 +189,8 @@
         <div id="fitness-badge" class="glass-card" style="padding: 0.4rem 0.9rem; font-size: 0.82rem; display: flex; align-items: center; gap: 0.5rem; border-color: rgba(16, 185, 129, 0.4); background: rgba(16, 185, 129, 0.1);">
           <span style="font-size: 1.2rem;">🛡️</span>
           <div>
-            <span id="fitness-score" style="font-weight: 700; color: #34d399;">100% Fitness</span>
-            <span id="conflict-count" style="margin-left: 0.5rem; color: var(--text-secondary);">(0 Hard Conflicts)</span>
+            <span id="fitness-score" style="font-weight: 700; color: #fcd34d;">Waiting for validation</span>
+            <span id="conflict-count" style="margin-left: 0.5rem; color: var(--text-secondary);">(Not verified)</span>
           </div>
         </div>
       </div>
@@ -225,7 +225,10 @@
         
         <!-- View Mode Switches -->
         <div style="display: flex; gap: 0.4rem; background: var(--bg-secondary); padding: 0.3rem; border-radius: var(--radius-md);">
-          <button id="btn-view-class" class="btn-secondary" style="border: none; background: var(--gradient-brand); color: white; font-weight: 600;" onclick="switchView('class')">
+          <button id="btn-view-year" class="btn-secondary" style="border: none; background: var(--gradient-brand); color: white; font-weight: 600;" onclick="switchView('year')">
+            🎓 Academic Year
+          </button>
+          <button id="btn-view-class" class="btn-secondary" style="border: none; background: transparent; color: white;" onclick="switchView('class')">
             🏫 Class View
           </button>
           <button id="btn-view-faculty" class="btn-secondary" style="border: none; background: transparent; color: white;" onclick="switchView('faculty')">
@@ -249,11 +252,11 @@
 
       <!-- Exact Timing Breakdown Banner -->
       <div style="display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; padding: 0.6rem 1rem; background: rgba(255,255,255,0.03); border-radius: var(--radius-md); border: 1px solid var(--border-color); margin-bottom: 1rem; font-size: 0.8rem;">
-        <div>🏛️ <strong>College Hours:</strong> 09:15 AM - 05:30 PM</div>
+        <div>🏛️ <strong>Teaching Hours:</strong> 09:15 AM - 04:15 PM</div>
         <div>🧪 <strong>Practical Labs:</strong> Continuous 2-Hour Blocks</div>
-        <div style="color: #7dd3fc;">☕ <strong>Short Break:</strong> 10:15 AM - 10:30 AM (15 Mins)</div>
+        <div style="color: #7dd3fc;">☕ <strong>Short Break:</strong> 11:15 AM - 11:30 AM (15 Mins)</div>
         <div style="color: #fcd34d;">🍽️ <strong>Lunch Break:</strong> 01:30 PM - 02:15 PM (45 Mins)</div>
-        <div style="margin-left: auto; color: var(--accent-secondary);">💡 <em>Drag and drop slots to manually adjust sessions!</em></div>
+        <div style="margin-left: auto; color: var(--accent-secondary);">🛡️ <em>Hard scheduling constraints are enforced across all four years.</em></div>
       </div>
 
       <!-- Printable Table Container -->
@@ -263,7 +266,7 @@
             Timetable Schedule
           </h3>
           <div style="font-size: 0.78rem; color: var(--text-muted);">
-            Zero-Conflict AI Schedule • 09:15 AM to 05:30 PM
+            Six periods daily • 09:15 AM to 04:15 PM
           </div>
         </div>
 
@@ -290,21 +293,16 @@
           </div>
           <div>
             <h3 id="audit-title" style="font-size: 1.05rem; font-weight: 700;">
-              🎉 100% Conflict-Free Timetable Verified!
+              Schedule validation pending
             </h3>
             <p id="audit-subtitle" style="font-size: 0.8rem; color: var(--text-secondary);">
-              AI Solver verified 0 hard clashes across staff, classrooms, labs, short break (10:15-10:30) & lunch break (1:30-2:15).
+              Timetable status will appear after the four-year schedule is validated.
             </p>
           </div>
         </div>
       </div>
       <div id="audit-metrics" style="margin-top: 0.8rem; display: flex; gap: 1rem; flex-wrap: wrap; font-size: 0.82rem; color: #34d399;">
-        <div>✓ 0 Faculty Double Bookings</div>
-        <div>✓ 0 Room / Lab Collisions</div>
-        <div>✓ 0 Class Overlaps</div>
-        <div>✓ Practical Labs Contiguous 2-Hour Blocks Preserved</div>
-        <div>✓ Short Break (10:15 - 10:30 AM) Reserved</div>
-        <div>✓ Lunch Break (1:30 - 2:15 PM) Reserved</div>
+        <div>Validation results pending.</div>
       </div>
     </div>
   </div>
@@ -504,27 +502,27 @@
 
     let globalData = EMBEDDED_DEFAULT_DATA;
     let currentResult = null;
-    let currentView = 'class';
+    let currentView = 'year';
     let periodsData = [
       {"index": 1, "time": "09:15 AM - 10:15 AM", "type": "lecture"},
-      {"index": 2, "time": "10:15 AM - 10:30 AM", "type": "short_break", "name": "SHORT BREAK"},
-      {"index": 3, "time": "10:30 AM - 11:30 AM", "type": "lecture"},
-      {"index": 4, "time": "11:30 AM - 12:30 PM", "type": "lecture"},
-      {"index": 5, "time": "12:30 PM - 01:30 PM", "type": "lecture"},
-      {"index": 6, "time": "01:30 PM - 02:15 PM", "type": "lunch_break", "name": "LUNCH BREAK"},
-      {"index": 7, "time": "02:15 PM - 03:15 PM", "type": "lecture"},
-      {"index": 8, "time": "03:15 PM - 04:15 PM", "type": "lecture"},
-      {"index": 9, "time": "04:15 PM - 05:30 PM", "type": "lecture"}
+      {"index": 2, "time": "10:15 AM - 11:15 AM", "type": "lecture"},
+      {"index": null, "afterPeriod": 2, "time": "11:15 AM - 11:30 AM", "type": "short_break", "name": "SHORT BREAK"},
+    {"index": 3, "time": "11:30 AM - 12:30 PM", "type": "lecture"},
+    {"index": 4, "time": "12:30 PM - 01:30 PM", "type": "lecture"},
+    {"index": null, "afterPeriod": 4, "time": "01:30 PM - 02:15 PM", "type": "lunch_break", "name": "LUNCH BREAK"},
+    {"index": 5, "time": "02:15 PM - 03:15 PM", "type": "lecture"},
+    {"index": 6, "time": "03:15 PM - 04:15 PM", "type": "lecture"}
     ];
 
     const workingDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const academicYears = ['First Year', 'Second Year', 'Third Year', 'Fourth Year'];
 
     // Client-side AI solver fallback
     function clientSolveTimetable(allocations, rooms) {
       const days = workingDays;
-      const pMap = {1:'09:15 AM - 10:15 AM', 3:'10:30 AM - 11:30 AM', 4:'11:30 AM - 12:30 PM', 5:'12:30 PM - 01:30 PM', 7:'02:15 PM - 03:15 PM', 8:'03:15 PM - 04:15 PM', 9:'04:15 PM - 05:30 PM'};
-      const pBlocks = [[3,4], [4,5], [7,8], [8,9]];
-      const lecP = [1, 3, 4, 5, 7, 8, 9];
+      const pMap = {1:'09:15 AM - 10:15 AM', 2:'10:15 AM - 11:15 AM', 3:'11:30 AM - 12:30 PM', 4:'12:30 PM - 01:30 PM', 5:'02:15 PM - 03:15 PM', 6:'03:15 PM - 04:15 PM'};
+      const pBlocks = [[1,2], [3,4], [5,6]];
+      const lecP = [1, 2, 3, 4, 5, 6];
 
       let schedule = [], facSlots = new Set(), roomSlots = new Set(), classSlots = new Set(), sid = 1;
 
@@ -608,9 +606,46 @@
           triggerSolver();
         })
         .catch(err => {
-          console.warn("Using embedded dataset and client-side AI solver fallback");
-          triggerSolver();
+          console.error("Could not load timetable data:", err);
+          document.getElementById('fitness-score').innerText = 'Data unavailable';
+          document.getElementById('conflict-count').innerText = '(Backend required)';
+          document.getElementById('audit-title').innerText = 'Timetable generation could not start';
+          document.getElementById('audit-subtitle').innerText = 'The validated server-side scheduler is unavailable. No fallback schedule was created.';
+          document.getElementById('audit-metrics').innerHTML = '';
         });
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, char => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        })[char]);
+    }
+
+    function renderAudit(result) {
+        const complete = result.isComplete === true && result.hardConflictsCount === 0;
+        const badge = document.getElementById('fitness-badge');
+        badge.style.borderColor = complete ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.5)';
+        badge.style.background = complete ? 'rgba(16, 185, 129, 0.1)' : 'rgba(244, 63, 94, 0.1)';
+        document.getElementById('fitness-score').style.color = complete ? '#34d399' : '#f87171';
+        document.getElementById('fitness-score').innerText = `${result.fitness}% workload placed`;
+        document.getElementById('conflict-count').innerText = `(${result.hardConflictsCount} validation issues)`;
+        document.getElementById('audit-title').innerText = complete
+          ? 'Conflict-free four-year timetable verified'
+          : 'Draft only — timetable requirements remain unresolved';
+        document.getElementById('audit-subtitle').innerText =
+          `${result.placedPeriods} of ${result.requiredPeriods} required teaching periods placed. ` +
+          `${result.executionTimeMs} ms. Do not treat this schedule as final until all issues are resolved.`;
+
+        const issues = result.conflicts || [];
+        const metrics = issues.length
+          ? issues.map(issue =>
+              `<div style="width:100%;padding:0.55rem 0.7rem;border-left:3px solid #f87171;background:rgba(244,63,94,0.08);color:#fecaca;">
+                <strong>[${escapeHtml(issue.category)}]</strong> ${escapeHtml(issue.message)}
+              </div>`
+            ).join('')
+          : '<div>✓ 0 teacher conflicts</div><div>✓ 0 room/lab conflicts</div><div>✓ All required sessions placed</div>';
+        document.getElementById('audit-metrics').style.color = complete ? '#34d399' : '#fda4af';
+        document.getElementById('audit-metrics').innerHTML = metrics;
     }
 
     function triggerSolver() {
@@ -628,10 +663,9 @@
         currentResult = result;
         if (result.customPeriods) periodsData = result.customPeriods;
 
-        document.getElementById('fitness-score').innerText = result.fitness + '% Fitness';
-        document.getElementById('conflict-count').innerText = '(' + result.hardConflictsCount + ' Conflicts)';
+        renderAudit(result);
         
-        if (result.hardConflictsCount === 0 && window.confetti) {
+        if (result.isComplete === true && result.hardConflictsCount === 0 && window.confetti) {
           try { confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } }); } catch(e){}
         }
         
@@ -640,21 +674,19 @@
         setTimeout(buildAttendancePanel, 500);
       })
       .catch(err => {
-        console.warn("Backend solver offline, using client-side AI solver fallback...");
-        if (globalData) {
-          currentResult = clientSolveTimetable(globalData.allocations, globalData.rooms);
-          document.getElementById('fitness-score').innerText = '100% Fitness';
-          document.getElementById('conflict-count').innerText = '(0 Hard Conflicts)';
-          setupSelectorOptions();
-          renderGrid();
-          setTimeout(buildAttendancePanel, 500);
-        }
+        console.error("Validated schedule generation failed:", err);
+        currentResult = null;
+        document.getElementById('fitness-score').innerText = 'Generation failed';
+        document.getElementById('conflict-count').innerText = '(No schedule)';
+        document.getElementById('audit-title').innerText = 'Schedule generation failed';
+        document.getElementById('audit-subtitle').innerText = 'See the browser console or server log for the reported error.';
+        document.getElementById('audit-metrics').innerHTML = '';
       });
     }
 
     function switchView(mode) {
       currentView = mode;
-      ['class', 'faculty', 'room', 'master'].forEach(m => {
+      ['year', 'class', 'faculty', 'room', 'master'].forEach(m => {
         const btn = document.getElementById('btn-view-' + m);
         if (m === mode) {
           btn.style.background = 'var(--gradient-brand)';
@@ -675,20 +707,25 @@
 
       if (!globalData) return;
 
-      if (currentView === 'class') {
+      if (currentView === 'year') {
+        label.innerText = 'Select Academic Year:';
+        academicYears.forEach(year => {
+          select.innerHTML += `<option value="${year}">${year}</option>`;
+        });
+      } else if (currentView === 'class') {
         label.innerText = 'Select Class:';
         globalData.classGroups.forEach(c => {
-          select.innerHTML += `<option value="${c.name}">${c.name} (${c.department})</option>`;
+          select.innerHTML += `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)} (${escapeHtml(c.department)})</option>`;
         });
       } else if (currentView === 'faculty') {
         label.innerText = 'Select Teacher:';
         globalData.faculty.forEach(f => {
-          select.innerHTML += `<option value="${f.name}">${f.name} (${f.department})</option>`;
+          select.innerHTML += `<option value="${escapeHtml(f.name)}">${escapeHtml(f.name)} (${escapeHtml(f.department)})</option>`;
         });
       } else if (currentView === 'room') {
         label.innerText = 'Select Room/Lab:';
         globalData.rooms.forEach(r => {
-          select.innerHTML += `<option value="${r.roomNo}">${r.roomNo} - ${r.name || r.type.toUpperCase()}</option>`;
+          select.innerHTML += `<option value="${escapeHtml(r.roomNo)}">${escapeHtml(r.roomNo)} - ${escapeHtml(r.name || r.type.toUpperCase())}</option>`;
         });
       } else {
         label.innerText = 'Department:';
@@ -711,7 +748,9 @@
 
       const selVal = document.getElementById('filter-select').value;
       const title = document.getElementById('grid-title');
-      title.innerText = `${currentView.toUpperCase()} SCHEDULE: ${selVal || 'All'}`;
+      title.innerText = currentView === 'year'
+        ? `TIMETABLE: ${selVal || academicYears[0]}`
+        : `${currentView.toUpperCase()} SCHEDULE: ${selVal || 'All'}`;
 
       periodsData.forEach(periodObj => {
         const p = periodObj.index;
@@ -722,13 +761,15 @@
         
         workingDays.forEach(day => {
           if (pType === 'short_break') {
-            rowHtml += `<td style="vertical-align: top; height: 60px;"><div style="height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(6, 182, 212, 0.1); border-radius: 6px; color: #7dd3fc; font-weight: 600; font-size: 0.75rem;">☕ SHORT BREAK (10:15-10:30)</div></td>`;
+            rowHtml += `<td style="vertical-align: top; height: 60px;"><div style="height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(6, 182, 212, 0.1); border-radius: 6px; color: #7dd3fc; font-weight: 600; font-size: 0.75rem;">☕ SHORT BREAK (11:15-11:30)</div></td>`;
           } else if (pType === 'lunch_break') {
             rowHtml += `<td style="vertical-align: top; height: 60px;"><div style="height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(245, 158, 11, 0.1); border-radius: 6px; color: #fcd34d; font-weight: 600; font-size: 0.75rem;">🍽️ LUNCH BREAK (01:30-02:15)</div></td>`;
           } else {
             let entries = [];
             if (currentView === 'class') {
               entries = currentResult.schedule.filter(s => s.day === day && s.periodIndex === p && s.className === selVal);
+            } else if (currentView === 'year') {
+              entries = currentResult.schedule.filter(s => s.day === day && s.periodIndex === p && s.academicYear === selVal);
             } else if (currentView === 'faculty') {
               entries = currentResult.schedule.filter(s => s.day === day && s.periodIndex === p && s.facultyName === selVal);
             } else if (currentView === 'room') {
@@ -740,20 +781,20 @@
             const cellId = `cell-${day}-${p}`;
 
             if (entries.length === 0) {
-              rowHtml += `<td id="${cellId}" ondragover="allowDrop(event)" ondragleave="leaveDrop(event)" ondrop="handleDropSlot(event, '${day}', ${p})" style="vertical-align: top; height: 75px;"><div style="height: 100%; display: flex; align-items: center; justify-content: center; border: 1px dashed rgba(255,255,255,0.04); border-radius: 6px; color: rgba(255,255,255,0.08); font-size: 0.7rem; user-select:none;">—</div></td>`;
+              rowHtml += `<td id="${cellId}" style="vertical-align: top; height: 75px;"><div style="height: 100%; display: flex; align-items: center; justify-content: center; border: 1px dashed rgba(255,255,255,0.04); border-radius: 6px; color: rgba(255,255,255,0.08); font-size: 0.7rem; user-select:none;">—</div></td>`;
             } else {
-              let cellContent = `<div id="${cellId}" ondragover="allowDrop(event)" ondragleave="leaveDrop(event)" ondrop="handleDropSlot(event, '${day}', ${p})" style="display: flex; flex-direction: column; gap: 0.3rem; min-height: 75px;">`;
+              let cellContent = `<div id="${cellId}" style="display: flex; flex-direction: column; gap: 0.3rem; min-height: 75px;">`;
               entries.forEach(e => {
                 const isLab = e.sessionType === 'practical';
                 cellContent += `
-                  <div id="${e.id}" draggable="true" ondragstart="handleDragStart(event, '${e.id}')" class="glass-card" style="padding: 0.45rem; font-size: 0.75rem; border-left: 4px solid ${isLab ? '#10b981' : '#6366f1'}; background: ${isLab ? 'rgba(16,185,129,0.12)' : 'rgba(99,102,241,0.12)'}; cursor: grab;">
+                  <div id="${escapeHtml(e.id)}" class="glass-card" style="padding: 0.45rem; font-size: 0.75rem; border-left: 4px solid ${isLab ? '#10b981' : '#6366f1'}; background: ${isLab ? 'rgba(16,185,129,0.12)' : 'rgba(99,102,241,0.12)'};">
                     <div style="font-weight: 700; color: white; display: flex; justify-content: space-between;">
-                      <span style="color: var(--accent-secondary);">${e.subjectName}</span>
-                      <span class="${isLab ? 'badge badge-practical' : 'badge badge-lecture'}">${isLab ? 'LAB (' + e.batchName + ')' : 'LEC'}</span>
+                      <span style="color: var(--accent-secondary);">${escapeHtml(e.subjectName)}</span>
+                      <span class="${isLab ? 'badge badge-practical' : 'badge badge-lecture'}">${isLab ? 'LAB (' + escapeHtml(e.batchName) + ')' : 'LEC'}</span>
                     </div>
-                    ${currentView !== 'class' ? '<div style="color:#cbd5e1;">🎓 ' + e.className + '</div>' : ''}
-                    ${currentView !== 'faculty' ? '<div style="color:#94a3b8;">👨‍🏫 ' + e.facultyName + '</div>' : ''}
-                    ${currentView !== 'room' ? '<div style="color:var(--accent-purple); font-weight:600;">📍 Room: ' + e.roomNo + '</div>' : ''}
+                    ${currentView !== 'class' ? '<div style="color:#cbd5e1;">🎓 ' + escapeHtml(e.className) + '</div>' : ''}
+                    ${currentView !== 'faculty' ? '<div style="color:#94a3b8;">👨‍🏫 ' + escapeHtml(e.facultyName) + '</div>' : ''}
+                    ${currentView !== 'room' ? '<div style="color:var(--accent-purple); font-weight:600;">📍 ' + escapeHtml(e.roomNo) + (e.floor ? ' · ' + escapeHtml(e.floor) + ' floor' : '') + '</div>' : ''}
                   </div>
                 `;
               });
@@ -1293,14 +1334,149 @@
 
     function exportExcel() {
       if (!currentResult || !window.XLSX) return;
-      const ws_data = [["Day", "Period", "Time", "Dept", "Class", "Subject", "Faculty", "Room", "Type"]];
-      currentResult.schedule.forEach(s => {
-        ws_data.push([s.day, s.periodIndex, s.timeString, s.department, s.className, s.subjectName, s.facultyName, s.roomNo, s.sessionType.toUpperCase()]);
-      });
       const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet(ws_data);
-      XLSX.utils.book_append_sheet(wb, ws, "Schedule Data");
-      XLSX.writeFile(wb, "AI_Timetable_Master.xlsx");
+      const periods = periodsData.filter(period => period.type === 'lecture');
+      const sessionHeaders = ['Day', 'Period', 'Time', 'Class / Batch', 'Subject', 'Teacher', 'Room / Lab', 'Floor', 'Type'];
+
+      function styleSheet(sheet, headerRow, typeColumn) {
+        const range = XLSX.utils.decode_range(sheet['!ref']);
+        for (let column = range.s.c; column <= range.e.c; column++) {
+          const cell = sheet[XLSX.utils.encode_cell({ r: headerRow, c: column })];
+          if (cell) cell.s = {
+            fill: { fgColor: { rgb: '243B63' } },
+            font: { bold: true, color: { rgb: 'FFFFFF' } },
+            alignment: { vertical: 'center', wrapText: true }
+          };
+        }
+        for (let row = headerRow + 1; row <= range.e.r; row++) {
+          const typeCell = sheet[XLSX.utils.encode_cell({ r: row, c: typeColumn })];
+          const type = typeCell ? String(typeCell.v || '').toUpperCase() : '';
+          const color = type === 'PRACTICAL' ? 'D1FAE5' : type === 'LECTURE' ? 'E0E7FF' : 'F1F5F9';
+          for (let column = range.s.c; column <= range.e.c; column++) {
+            const cell = sheet[XLSX.utils.encode_cell({ r: row, c: column })];
+            if (cell) cell.s = {
+              fill: { fgColor: { rgb: color } },
+              alignment: { vertical: 'top', wrapText: true }
+            };
+          }
+        }
+        sheet['!cols'] = [{ wch: 13 }, { wch: 9 }, { wch: 24 }, { wch: 20 }, { wch: 34 }, { wch: 25 }, { wch: 24 }, { wch: 12 }, { wch: 14 }];
+        sheet['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: headerRow, c: 0 }, e: range.e }) };
+      }
+
+      academicYears.forEach(year => {
+        const rows = [
+          [`${year} Timetable`, currentResult.isComplete ? 'VERIFIED' : 'DRAFT — VALIDATION ISSUES'],
+          [],
+          sessionHeaders
+        ];
+        workingDays.forEach(day => {
+          periods.forEach(period => {
+            const entries = currentResult.schedule.filter(entry =>
+              entry.academicYear === year &&
+              entry.day === day &&
+              entry.periodIndex === period.index
+            );
+            if (entries.length === 0) {
+              rows.push([day, `P${period.index}`, period.time, '', 'Free', '', '', '', '']);
+            } else {
+              entries.forEach(entry => rows.push([
+                day,
+                `P${entry.periodIndex}`,
+                entry.timeString,
+                `${entry.className} / ${entry.batchName || 'All'}`,
+                entry.subjectName,
+                entry.facultyName,
+                entry.roomNo,
+                entry.floor || '',
+                entry.sessionType.toUpperCase()
+              ]));
+            }
+            if (period.index === 2) rows.push([day, 'Break', '11:15 AM - 11:30 AM', 'SHORT BREAK', '', '', '', '', '']);
+            if (period.index === 4) rows.push([day, 'Break', '01:30 PM - 02:15 PM', 'LUNCH BREAK', '', '', '', '', '']);
+          });
+        });
+        const sheet = XLSX.utils.aoa_to_sheet(rows);
+        sheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
+        styleSheet(sheet, 2, 8);
+        XLSX.utils.book_append_sheet(wb, sheet, year);
+      });
+
+      const resourceRows = [
+        ['Day', 'Period', 'Time', 'Academic Year', 'Class', 'Subject', 'Teacher', 'Room / Lab', 'Floor', 'Type', 'Batch']
+      ];
+      currentResult.schedule.forEach(entry => resourceRows.push([
+        entry.day, entry.periodIndex, entry.timeString, entry.academicYear, entry.className,
+        entry.subjectName, entry.facultyName, entry.roomNo, entry.floor || '',
+        entry.sessionType.toUpperCase(), entry.batchName || 'All'
+      ]));
+      const resourceSheet = XLSX.utils.aoa_to_sheet(resourceRows);
+      styleSheet(resourceSheet, 0, 9);
+      resourceSheet['!cols'] = [
+        { wch: 13 }, { wch: 9 }, { wch: 24 }, { wch: 16 }, { wch: 20 },
+        { wch: 34 }, { wch: 25 }, { wch: 24 }, { wch: 12 }, { wch: 14 }, { wch: 24 }
+      ];
+      XLSX.utils.book_append_sheet(wb, resourceSheet, 'Resource Allocation');
+
+      const utilizationRows = [
+        ['Resource', 'Name', 'Type', 'Floor', 'Used Periods', 'Available Periods', 'Utilization']
+      ];
+      globalData.rooms.forEach(room => {
+        const used = currentResult.schedule.filter(entry => entry.roomNo === room.roomNo);
+        utilizationRows.push([
+          room.roomNo, room.name || '', room.type, room.floor || '',
+          new Set(used.map(entry => `${entry.day}-${entry.periodIndex}`)).size,
+          workingDays.length * periods.length,
+          `${Math.round(new Set(used.map(entry => `${entry.day}-${entry.periodIndex}`)).size / (workingDays.length * periods.length) * 100)}%`
+        ]);
+      });
+      const utilizationSheet = XLSX.utils.aoa_to_sheet(utilizationRows);
+      styleSheet(utilizationSheet, 0, 2);
+      utilizationSheet['!cols'] = [
+        { wch: 18 }, { wch: 38 }, { wch: 14 }, { wch: 14 },
+        { wch: 18 }, { wch: 22 }, { wch: 16 }
+      ];
+      XLSX.utils.book_append_sheet(wb, utilizationSheet, 'Room Utilization');
+
+      const validationRows = [
+        ['Validation Report', currentResult.isComplete ? 'VERIFIED — NO ISSUES' : 'DRAFT — NOT FINAL'],
+        ['Required teaching periods', currentResult.requiredPeriods],
+        ['Placed teaching periods', currentResult.placedPeriods],
+        ['Workload coverage', `${currentResult.fitness}%`],
+        [],
+        ['Category', 'Severity', 'Details', 'Allocation ID']
+      ];
+      (currentResult.conflicts || []).forEach(issue => validationRows.push([
+        issue.category, issue.severity, issue.message, issue.allocationId || ''
+      ]));
+      validationRows.push([]);
+      const workloadHeaderRow = validationRows.length;
+      validationRows.push([
+        'Academic Year', 'Class', 'Subject', 'Teacher', 'Required Theory',
+        'Placed Theory', 'Required Practical Batches', 'Placed Practical Batches',
+        'Required Periods', 'Placed Periods', 'Status'
+      ]);
+      (currentResult.allocationAudit || []).forEach(row => validationRows.push([
+        row.academicYear, row.className, row.subjectName, row.facultyName,
+        row.requiredTheory, row.placedTheory, row.requiredPracticalBatches,
+        row.placedPracticalBatches, row.requiredPeriods, row.placedPeriods,
+        row.requiredPeriods === row.placedPeriods ? 'Complete' : 'Incomplete'
+      ]));
+      const validationSheet = XLSX.utils.aoa_to_sheet(validationRows);
+      validationSheet['!cols'] = [{ wch: 28 }, { wch: 16 }, { wch: 90 }, { wch: 24 }];
+      [5, workloadHeaderRow].forEach(rowIndex => {
+        for (let column = 0; column < 11; column++) {
+          const cell = validationSheet[XLSX.utils.encode_cell({ r: rowIndex, c: column })];
+          if (cell) cell.s = {
+            fill: { fgColor: { rgb: '243B63' } },
+            font: { bold: true, color: { rgb: 'FFFFFF' } },
+            alignment: { vertical: 'center', wrapText: true }
+          };
+        }
+      });
+      XLSX.utils.book_append_sheet(wb, validationSheet, 'Conflict Validation');
+
+      XLSX.writeFile(wb, currentResult.isComplete ? 'CSP_Timetable.xlsx' : 'CSP_Timetable_DRAFT.xlsx');
     }
 
     document.addEventListener('DOMContentLoaded', initData);

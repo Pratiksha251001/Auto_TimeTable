@@ -8,132 +8,297 @@ export interface ParsedDataset {
   allocations: SubjectAllocation[];
 }
 
-export function parseExcelFile(file: File): Promise<ParsedDataset> {
+export interface ParsedDepartment {
+  department: string;
+  faculty: Faculty[];
+  classGroups: ClassGroup[];
+  allocations: SubjectAllocation[];
+}
+
+export interface ParsedWorkbook {
+  rooms: Room[];
+  departments: ParsedDepartment[];
+}
+
+type SheetRow = unknown[];
+
+const DEPARTMENT_ALIASES: Record<string, string[]> = {
+  CE: ['CE', 'CIVIL', 'CIVIL ENGINEERING'],
+  MRE: ['MRE', 'MECH', 'MECHANICAL', 'MECHANICAL ENGINEERING'],
+  CSE: ['CSE', 'COMPUTER SCIENCE', 'COMPUTER SCIENCE AND ENGINEERING'],
+  ECE: ['ECE', 'ELECTRONICS AND COMMUNICATIONS'],
+  ETC: ['ETC', 'ELECTRONICS AND TELECOMMUNICATION'],
+  FE: ['FE', 'FY', 'FIRST YEAR', 'FIRST YEAR DEPT', 'FIRST YEAR DEPARTMENT']
+};
+
+function normalizeText(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+}
+
+function normalizeDepartment(value: string): string {
+  return normalizeText(value);
+}
+
+function findColumn(headers: SheetRow, aliases: string[]): number {
+  const normalizedAliases = aliases.map(normalizeText);
+  return headers.findIndex(header => normalizedAliases.includes(normalizeText(header)));
+}
+
+function readCell(row: SheetRow, column: number): unknown {
+  return column >= 0 ? row[column] : undefined;
+}
+
+function readText(value: unknown): string {
+  if (value === undefined || value === null) return '';
+  const text = String(value).trim();
+  return ['-', 'NA', 'N/A', 'NONE', 'NULL'].includes(text.toUpperCase()) ? '' : text;
+}
+
+function readNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+
+  const text = readText(value);
+  if (!text) return undefined;
+  const number = Number.parseFloat(text);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function findWorkloadColumns(headers: SheetRow) {
+  const faculty = findColumn(headers, ['NAME OF FACULTY', 'FACULTY NAME', 'FACULTY']);
+  const className = findColumn(headers, ['CLASS', 'CLASS NAME']);
+  const subject = findColumn(headers, ['SUBJECT', 'SUBJECT NAME']);
+  const theory = findColumn(headers, ['NO. OF THEORY LECTURE', 'NO OF THEORY LECTURE', 'THEORY LECTURES']);
+  const practical = findColumn(headers, ['PRACTICAL BATCHES', 'NO. OF PRACTICAL BATCHES']);
+  const lab = findColumn(headers, [
+    'PRACTICAL CONDUCTION LAB NAME',
+    'PRACTICAL CONDUCTIO LAB NAME',
+    'PRACTICAL CONDUCTION LAB',
+    'LAB NAME'
+  ]);
+  const totalLoad = findColumn(headers, ['TOTAL LOAD']);
+  const batchList = findColumn(headers, ['BATCHES', 'BATCH LIST']);
+  const extraBatchColumn = headers.findIndex((header, index) =>
+    index > totalLoad && normalizeText(header).startsWith('UNNAMED')
+  );
+
+  if (faculty < 0 || className < 0 || subject < 0 || theory < 0 || practical < 0) {
+    return null;
+  }
+
+  return {
+    faculty,
+    className,
+    subject,
+    theory,
+    practical,
+    lab,
+    totalLoad,
+    batchList: batchList >= 0 ? batchList : extraBatchColumn
+  };
+}
+
+function parseRoomSheet(
+  sheetName: string,
+  rows: SheetRow[],
+  rooms: Room[]
+): void {
+  const headers = rows[0] ?? [];
+  const isClassroomSheet = normalizeText(sheetName).includes('CLASS ROOM');
+  const roomColumn = isClassroomSheet
+    ? findColumn(headers, ['CLASS ROOM NO', 'CLASSROOM NO', 'ROOM NO'])
+    : findColumn(headers, ['LAB ROOM NUMBER', 'LAB ROOM NUMNER', 'ROOM NUMBER', 'ROOM NO']);
+  const nameColumn = isClassroomSheet
+    ? -1
+    : findColumn(headers, ['NAME OF LAB', 'LAB NAME']);
+  const floorColumn = findColumn(headers, ['FLOOR']);
+  const departmentColumn = findColumn(headers, ['DEPARTMENT']);
+  const sharingColumn = findColumn(headers, ['SHARING DEPARTMENT', 'SHARING DEPT']);
+
+  if (roomColumn < 0 || departmentColumn < 0 || (!isClassroomSheet && nameColumn < 0)) return;
+
+  rows.slice(1).forEach((row) => {
+    const roomNo = readText(readCell(row, roomColumn)).replace(/[()]/g, '').trim();
+    const name = isClassroomSheet ? '' : readText(readCell(row, nameColumn));
+    if (!roomNo || (!isClassroomSheet && !name)) return;
+
+    const room: Room = {
+      id: `upload-${isClassroomSheet ? 'room' : 'lab'}-${rooms.length + 1}`,
+      roomNo,
+      floor: readText(readCell(row, floorColumn)) || 'GROUND',
+      department: readText(readCell(row, departmentColumn)) || 'GENERAL',
+      type: isClassroomSheet ? 'classroom' : 'lab'
+    };
+
+    if (name) room.name = name;
+    if (!isClassroomSheet) {
+      room.sharingDept = readText(readCell(row, sharingColumn));
+    }
+
+    rooms.push(room);
+  });
+}
+
+function parseDepartmentSheet(sheetName: string, rows: SheetRow[]): ParsedDepartment | null {
+  const headers = rows[0] ?? [];
+  const columns = findWorkloadColumns(headers);
+  if (!columns) return null;
+
+  const department = sheetName.trim().toUpperCase();
+  const facultyMap = new Map<string, Faculty>();
+  const classMap = new Map<string, ClassGroup>();
+  const allocations: SubjectAllocation[] = [];
+  let previousFaculty = '';
+
+  rows.slice(1).forEach((row, index) => {
+    const rowFaculty = readText(readCell(row, columns.faculty));
+    if (rowFaculty) previousFaculty = rowFaculty;
+
+    const facultyName = rowFaculty || previousFaculty;
+    const className = readText(readCell(row, columns.className));
+    const subjectName = readText(readCell(row, columns.subject));
+    if (!facultyName || !className || !subjectName) return;
+
+    const theory = Math.round(readNumber(readCell(row, columns.theory)) ?? 0);
+    const practical = Math.round(readNumber(readCell(row, columns.practical)) ?? 0);
+    const totalLoad = Math.round(
+      readNumber(readCell(row, columns.totalLoad)) ?? (theory + practical * 2)
+    );
+    const rawBatches = readText(readCell(row, columns.batchList));
+    const batches = rawBatches
+      .split(/,|\n/)
+      .map(batch => batch.trim())
+      .filter(batch => batch && !['0', '0.0', 'NA', 'N/A', 'NONE'].includes(batch.toUpperCase()));
+
+    allocations.push({
+      id: `upload-alloc-${department}-${index + 1}`,
+      facultyName,
+      department,
+      className,
+      subjectName,
+      theoryLectures: theory,
+      practicalBatches: practical,
+      practicalLabName: readText(readCell(row, columns.lab)),
+      totalLoad,
+      batches
+    });
+
+    const faculty = facultyMap.get(facultyName);
+    if (faculty) {
+      faculty.totalLoad += totalLoad;
+    } else {
+      facultyMap.set(facultyName, {
+        id: `upload-fac-${department}-${facultyMap.size + 1}`,
+        name: facultyName,
+        department,
+        totalLoad
+      });
+    }
+
+    const classGroup = classMap.get(className);
+    if (classGroup) {
+      classGroup.batches = Array.from(new Set([...classGroup.batches, ...batches]));
+    } else {
+      classMap.set(className, {
+        id: `upload-class-${department}-${classMap.size + 1}`,
+        name: className,
+        department,
+        batches
+      });
+    }
+  });
+
+  return allocations.length > 0
+    ? {
+        department,
+        faculty: Array.from(facultyMap.values()),
+        classGroups: Array.from(classMap.values()),
+        allocations
+      }
+    : null;
+}
+
+function departmentMatches(value: string, department: string): boolean {
+  const normalizedValue = normalizeDepartment(value);
+  const normalizedDepartment = normalizeDepartment(department);
+  const aliases = (DEPARTMENT_ALIASES[normalizedDepartment] ?? [normalizedDepartment])
+    .map(normalizeDepartment);
+  return aliases.includes(normalizedValue);
+}
+
+export function selectDepartmentDataset(
+  workbook: ParsedWorkbook,
+  department: string
+): ParsedDataset {
+  const selected = workbook.departments.find(item => item.department === department);
+  if (!selected) {
+    throw new Error(`No timetable data found for ${department}.`);
+  }
+
+  const rooms = workbook.rooms.filter(room => {
+    if (room.type === 'classroom') {
+      return room.department === 'GENERAL' || departmentMatches(room.department, department);
+    }
+
+    const sharedDepartments = (room.sharingDept ?? '')
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean);
+    return room.department === 'GENERAL' ||
+      departmentMatches(room.department, department) ||
+      sharedDepartments.some(item => departmentMatches(item, department));
+  });
+
+  return {
+    rooms,
+    faculty: selected.faculty,
+    classGroups: selected.classGroups,
+    allocations: selected.allocations
+  };
+}
+
+export function parseExcelFile(file: File): Promise<ParsedWorkbook> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
 
-    reader.onload = (e) => {
+    reader.onload = (event) => {
       try {
-        const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const result = event.target?.result;
+        if (!(result instanceof ArrayBuffer)) {
+          throw new Error('The selected file could not be read.');
+        }
 
-        const parsedRooms: Room[] = [];
-        const parsedFacultyMap = new Map<string, Faculty>();
-        const parsedClassMap = new Map<string, ClassGroup>();
-        const parsedAllocations: SubjectAllocation[] = [];
+        const workbook = XLSX.read(new Uint8Array(result), { type: 'array' });
+        const rooms: Room[] = [];
+        const departments: ParsedDepartment[] = [];
 
         workbook.SheetNames.forEach((sheetName) => {
           const sheet = workbook.Sheets[sheetName];
-          const jsonRows: any[][] = XLSX.utils.sheet_to_json(sheet, { header: 1 });
-          if (!jsonRows || jsonRows.length === 0) return;
+          const rows = XLSX.utils.sheet_to_json<SheetRow>(sheet, { header: 1, defval: '' });
+          if (rows.length === 0) return;
 
-          const cleanSheetName = sheetName.trim().toUpperCase();
-
-          if (cleanSheetName.includes('CLASS ROOM')) {
-            // Classroom details
-            jsonRows.slice(1).forEach((row, i) => {
-              if (row && row.length >= 2 && row[1]) {
-                const roomNo = String(row[1]).trim();
-                if (roomNo && roomNo !== 'SR.NO.') {
-                  parsedRooms.push({
-                    id: `upload-room-${i}`,
-                    roomNo: roomNo,
-                    floor: row[3] ? String(row[3]).trim() : 'GROUND',
-                    department: row[4] ? String(row[4]).trim() : 'GENERAL',
-                    type: 'classroom'
-                  });
-                }
-              }
-            });
-          } else if (cleanSheetName.includes('LAB')) {
-            // Lab details
-            jsonRows.slice(1).forEach((row, i) => {
-              if (row && row.length >= 2 && row[1]) {
-                const labName = String(row[1]).trim();
-                const roomNo = row[2] ? String(row[2]).trim().replace(/\(|\)/g, '') : `LAB-${i}`;
-                if (labName && labName !== 'NAME OF LAB') {
-                  parsedRooms.push({
-                    id: `upload-lab-${i}`,
-                    roomNo: roomNo || `LAB-${i}`,
-                    name: labName,
-                    floor: row[3] ? String(row[3]).trim() : 'GROUND',
-                    department: row[4] ? String(row[4]).trim() : 'GENERAL',
-                    sharingDept: row[5] ? String(row[5]).trim() : '',
-                    type: 'lab'
-                  });
-                }
-              }
-            });
-          } else {
-            // Department workloads (CE, MRE, CSE, ECE, ETC, FE, etc.)
-            jsonRows.slice(1).forEach((row, i) => {
-              if (row && row.length >= 4 && row[1] && String(row[1]).trim() !== 'NAME OF FACULTY') {
-                const facName = String(row[1]).trim();
-                const className = row[2] ? String(row[2]).trim() : '';
-                const subjectName = row[3] ? String(row[3]).trim() : '';
-
-                if (!facName || !className || !subjectName) return;
-
-                const th = row[4] ? parseFloat(String(row[4])) || 0 : 0;
-                const pr = row[5] ? parseFloat(String(row[5])) || 0 : 0;
-                const labName = row[6] ? String(row[6]).trim() : '';
-                const totalLoad = row[7] ? parseFloat(String(row[7])) || (th + pr * 2) : (th + pr * 2);
-                const batchStr = row[8] ? String(row[8]).trim() : '';
-
-                const batches = batchStr
-                  .split(/,|\n/)
-                  .map(b => b.trim())
-                  .filter(b => b && b !== '0' && b !== 'NA');
-
-                parsedAllocations.push({
-                  id: `upload-alloc-${sheetName}-${i}`,
-                  facultyName: facName,
-                  department: cleanSheetName,
-                  className: className,
-                  subjectName: subjectName,
-                  theoryLectures: Math.round(th),
-                  practicalBatches: Math.round(pr),
-                  practicalLabName: labName,
-                  totalLoad: Math.round(totalLoad),
-                  batches: batches
-                });
-
-                // Faculty aggregation
-                if (!parsedFacultyMap.has(facName)) {
-                  parsedFacultyMap.set(facName, {
-                    id: `upload-fac-${parsedFacultyMap.size + 1}`,
-                    name: facName,
-                    department: cleanSheetName,
-                    totalLoad: 0
-                  });
-                }
-                parsedFacultyMap.get(facName)!.totalLoad += Math.round(totalLoad);
-
-                // Class group aggregation
-                if (!parsedClassMap.has(className)) {
-                  parsedClassMap.set(className, {
-                    id: `upload-class-${parsedClassMap.size + 1}`,
-                    name: className,
-                    department: cleanSheetName,
-                    batches: []
-                  });
-                }
-                const currentBatches = new Set(parsedClassMap.get(className)!.batches);
-                batches.forEach(b => currentBatches.add(b));
-                parsedClassMap.get(className)!.batches = Array.from(currentBatches);
-              }
-            });
+          const normalizedSheetName = normalizeText(sheetName);
+          if (normalizedSheetName.includes('CLASS ROOM') || normalizedSheetName === 'ROOM DETAILS') {
+            parseRoomSheet(sheetName, rows, rooms);
+            return;
           }
+          if (normalizedSheetName.includes('LAB')) {
+            parseRoomSheet(sheetName, rows, rooms);
+            return;
+          }
+
+          const departmentData = parseDepartmentSheet(sheetName, rows);
+          if (departmentData) departments.push(departmentData);
         });
 
-        resolve({
-          rooms: parsedRooms,
-          faculty: Array.from(parsedFacultyMap.values()),
-          classGroups: Array.from(parsedClassMap.values()),
-          allocations: parsedAllocations
-        });
-      } catch (err) {
-        reject(err);
+        resolve({ rooms, departments });
+      } catch (error) {
+        reject(error);
       }
     };
 
