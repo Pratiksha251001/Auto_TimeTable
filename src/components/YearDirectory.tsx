@@ -74,8 +74,9 @@ export const YearDirectory: React.FC<YearDirectoryProps> = ({
   }, [classGroups, selectedDept]);
 
   useEffect(() => {
-    if (selectedYear !== 'ALL' && yearCounts[selectedYear] === 0) {
-      onSelectYear('ALL');
+    const firstAvailable = YEAR_CATEGORIES.find(y => yearCounts[y.key] > 0)?.key;
+    if (firstAvailable && (selectedYear === 'ALL' || yearCounts[selectedYear] === 0)) {
+      onSelectYear(firstAvailable);
     }
   }, [selectedDept, selectedYear, yearCounts, onSelectYear]);
 
@@ -109,12 +110,12 @@ export const YearDirectory: React.FC<YearDirectoryProps> = ({
   }, [visibleYearCategories, classGroups, selectedDept, searchQuery]);
 
   const totalMatching = filteredByYear.reduce((acc, g) => acc + g.classes.length, 0);
-  const hasActiveFilters =
-    selectedDept !== 'ALL' || selectedYear !== 'ALL' || searchQuery.trim() !== '';
+  const hasActiveFilters = selectedDept !== 'ALL' || searchQuery.trim() !== '';
 
   const resetFilters = () => {
     onSelectDept('ALL');
-    onSelectYear('ALL');
+    const firstAvailable = YEAR_CATEGORIES.find(y => yearCounts[y.key] > 0)?.key;
+    if (firstAvailable) onSelectYear(firstAvailable);
     setSearchQuery('');
   };
 
@@ -212,31 +213,15 @@ export const YearDirectory: React.FC<YearDirectoryProps> = ({
             <span className="mr-1.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
               Year
             </span>
-            <button
-              type="button"
-              onClick={() => onSelectYear('ALL')}
-              className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
-                selectedYear === 'ALL'
-                  ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E] dark:text-white'
-                  : 'bg-white text-[#4F5969] ring-1 ring-[#D2DAE6] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:ring-[#1D202B] dark:hover:text-[#F5F7FA]'
-              }`}
-            >
-              All
-              <span className="ml-1 font-mono text-[11px] opacity-80 tabular-nums">
-                {yearCounts.ALL}
-              </span>
-            </button>
 
-            {YEAR_CATEGORIES.filter(y => y.key !== 'OTHER' || yearCounts.OTHER > 0).map(year => {
+            {YEAR_CATEGORIES.filter(y => yearCounts[y.key] > 0).map(year => {
               const active = selectedYear === year.key;
-              const isEmpty = yearCounts[year.key] === 0;
               return (
                 <button
                   key={year.key}
                   type="button"
-                  disabled={isEmpty}
                   onClick={() => onSelectYear(year.key)}
-                  className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
                     active
                       ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E] dark:text-white'
                       : 'bg-white text-[#4F5969] ring-1 ring-[#D2DAE6] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:ring-[#1D202B] dark:hover:text-[#F5F7FA]'

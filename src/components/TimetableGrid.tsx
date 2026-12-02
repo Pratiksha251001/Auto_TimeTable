@@ -24,7 +24,13 @@ import {
   ScheduleEntry,
   SubjectAllocation
 } from '../types/timetable';
-import { getStandardTimeSlots } from '../utils/aiSolver';
+import {
+  BATCH_A,
+  BATCH_B,
+  SHORT_BREAK_AFTER_PERIOD,
+  getShortBreakTimeRange,
+  getStandardTimeSlots
+} from '../utils/aiSolver';
 import {
   exportCurrentViewToExcel,
   exportElementToPDF,
@@ -38,6 +44,7 @@ import {
   getYearMeta,
   normalizeDepartmentCode
 } from '../utils/yearClassifier';
+import { getShortSubjectName } from '../utils/subjectShortener';
 
 export interface SavedTimetableRecord {
   id: string;
@@ -78,6 +85,164 @@ interface TimetableGridProps {
 
 type ViewMode = 'class' | 'faculty' | 'room' | 'master';
 type SessionFilter = 'all' | 'lecture' | 'practical';
+type DisplayFormat = 'batch-sections' | 'weekly-grid';
+type BatchSectionFilter = 'both' | typeof BATCH_A | typeof BATCH_B;
+
+interface BatchDisplayRow {
+  id: string;
+  day: string;
+  isFirstOfDay: boolean;
+  timeSlot: string;
+  subjectName: string;
+  typeLabel: string;
+  sessionType: 'practical' | 'lecture' | 'short-break' | 'lunch';
+  batchLabel: string;
+  teacherName: string;
+  roomNo: string;
+  conflict?: ConflictItem;
+}
+
+function buildBatchScheduleRows(
+  entries: ScheduleEntry[],
+  batchName: string,
+  days: string[],
+  timeSlots: ReturnType<typeof getStandardTimeSlots>,
+  settings: ConstraintSettings,
+  conflictMap: Map<string, ConflictItem>
+): BatchDisplayRow[] {
+  const rows: BatchDisplayRow[] = [];
+  const slotByPeriod = new Map<number, (typeof timeSlots)[number]>();
+  for (const s of timeSlots) {
+    if (!slotByPeriod.has(s.periodIndex)) {
+      slotByPeriod.set(s.periodIndex, s);
+    }
+  }
+  const lunchBreakPeriod = settings.lunchBreakPeriod;
+  const lunchSlot = slotByPeriod.get(lunchBreakPeriod);
+  const shortBreak = getShortBreakTimeRange(settings);
+  const showShortBreak = lunchBreakPeriod >= 5;
+
+  for (const day of days) {
+    const dayEntries = entries
+      .filter(
+        e =>
+          e.day === day &&
+          (e.sessionType === 'lecture' || e.batchName === batchName)
+      )
+      .sort((a, b) => a.periodIndex - b.periodIndex);
+
+    if (dayEntries.length === 0) continue;
+
+    const dayRows: Omit<BatchDisplayRow, 'isFirstOfDay'>[] = [];
+    let insertedShortBreak = false;
+    let insertedLunch = false;
+    const hasBlock1 = dayEntries.some(e => e.periodIndex <= SHORT_BREAK_AFTER_PERIOD);
+    const hasBlock2 = dayEntries.some(
+      e => e.periodIndex > SHORT_BREAK_AFTER_PERIOD && e.periodIndex < lunchBreakPeriod
+    );
+    const hasMorning = dayEntries.some(e => e.periodIndex < lunchBreakPeriod);
+    const hasAfternoon = dayEntries.some(e => e.periodIndex > lunchBreakPeriod);
+
+    let idx = 0;
+    while (idx < dayEntries.length) {
+      const curr = dayEntries[idx];
+
+      if (
+        showShortBreak &&
+        hasBlock1 &&
+        hasBlock2 &&
+        !insertedShortBreak &&
+        curr.periodIndex > SHORT_BREAK_AFTER_PERIOD
+      ) {
+        dayRows.push({
+          id: `${batchName}-${day}-short-break`,
+          day,
+          timeSlot: shortBreak.timeRange,
+          subjectName: 'Short Break',
+          typeLabel: 'Break (15 min)',
+          sessionType: 'short-break',
+          batchLabel: batchName,
+          teacherName: '—',
+          roomNo: '—'
+        });
+        insertedShortBreak = true;
+      }
+
+      if (hasMorning && hasAfternoon && !insertedLunch && curr.periodIndex > lunchBreakPeriod) {
+        dayRows.push({
+          id: `${batchName}-${day}-lunch`,
+          day,
+          timeSlot: lunchSlot ? `${lunchSlot.startTime} - ${lunchSlot.endTime}` : '1:15 PM - 2:00 PM',
+          subjectName: 'Lunch Break',
+          typeLabel: 'Break (45 min)',
+          sessionType: 'lunch',
+          batchLabel: batchName,
+          teacherName: '—',
+          roomNo: '—'
+        });
+        insertedLunch = true;
+      }
+
+      const next = dayEntries[idx + 1];
+      const isTwoHourPractical =
+        curr.sessionType === 'practical' &&
+        next &&
+        next.sessionType === 'practical' &&
+        next.periodIndex === curr.periodIndex + 1 &&
+        next.subjectName === curr.subjectName &&
+        next.facultyName === curr.facultyName &&
+        next.roomNo === curr.roomNo;
+
+      if (isTwoHourPractical) {
+        const startSlot = slotByPeriod.get(curr.periodIndex);
+        const endSlot = slotByPeriod.get(next.periodIndex);
+        const timeRange =
+          startSlot && endSlot
+            ? `${startSlot.startTime} - ${endSlot.endTime}`
+            : curr.timeString;
+
+        dayRows.push({
+          id: `${batchName}-${day}-${curr.periodIndex}-${next.periodIndex}`,
+          day,
+          timeSlot: timeRange,
+          subjectName: curr.subjectName,
+          typeLabel: 'Practical (2 hrs)',
+          sessionType: 'practical',
+          batchLabel: batchName,
+          teacherName: curr.facultyName,
+          roomNo: curr.roomNo,
+          conflict: conflictMap.get(curr.id) || conflictMap.get(next.id)
+        });
+        idx += 2;
+      } else {
+        const slot = slotByPeriod.get(curr.periodIndex);
+        const timeRange = slot ? `${slot.startTime} - ${slot.endTime}` : curr.timeString;
+        dayRows.push({
+          id: `${batchName}-${day}-${curr.periodIndex}-${curr.id}`,
+          day,
+          timeSlot: timeRange,
+          subjectName: curr.subjectName,
+          typeLabel: curr.sessionType === 'practical' ? 'Practical (1 hr)' : 'Theory (1 hr)',
+          sessionType: curr.sessionType,
+          batchLabel: batchName,
+          teacherName: curr.facultyName,
+          roomNo: curr.roomNo,
+          conflict: conflictMap.get(curr.id)
+        });
+        idx += 1;
+      }
+    }
+
+    dayRows.forEach((r, rowIdx) => {
+      rows.push({
+        ...r,
+        isFirstOfDay: rowIdx === 0
+      });
+    });
+  }
+
+  return rows;
+}
 
 export const TimetableGrid: React.FC<TimetableGridProps> = ({
   hasData,
@@ -107,6 +272,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   const [selectedFaculty, setSelectedFaculty] = useState<string>(faculty[0]?.name || '');
   const [selectedRoom, setSelectedRoom] = useState<string>(rooms[0]?.roomNo || '');
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
+  const [displayFormat, setDisplayFormat] = useState<DisplayFormat>('weekly-grid');
+  const [batchSectionFilter, setBatchSectionFilter] = useState<BatchSectionFilter>('both');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [showDownloadMenu, setShowDownloadMenu] = useState<boolean>(false);
   const [showSavedMenu, setShowSavedMenu] = useState<boolean>(false);
@@ -168,8 +335,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   }, [classGroups, selectedDept]);
 
   useEffect(() => {
-    if (selectedYear !== 'ALL' && yearCounts[selectedYear] === 0) {
-      onSelectYear('ALL');
+    const firstAvailable = YEAR_CATEGORIES.find(y => yearCounts[y.key] > 0)?.key;
+    if (firstAvailable && (selectedYear === 'ALL' || yearCounts[selectedYear] === 0)) {
+      onSelectYear(firstAvailable);
     }
   }, [selectedDept, selectedYear, yearCounts, onSelectYear]);
 
@@ -267,8 +435,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       if (sessionFilter !== 'all' && entry.sessionType !== sessionFilter) return false;
 
       if (q) {
+        const shortSubj = getShortSubjectName(entry.subjectName).toLowerCase();
         const match =
           entry.subjectName.toLowerCase().includes(q) ||
+          shortSubj.includes(q) ||
           entry.facultyName.toLowerCase().includes(q) ||
           entry.roomNo.toLowerCase().includes(q) ||
           entry.className.toLowerCase().includes(q) ||
@@ -298,6 +468,17 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       if (list) list.push(entry);
       else map.set(key, [entry]);
     }
+    map.forEach(list => {
+      list.sort((a, b) => {
+        if (a.sessionType !== b.sessionType) {
+          return a.sessionType === 'lecture' ? -1 : 1;
+        }
+        return (a.batchName || '').localeCompare(b.batchName || '', undefined, {
+          numeric: true,
+          sensitivity: 'base'
+        });
+      });
+    });
     return map;
   }, [visibleScheduleEntries]);
 
@@ -337,6 +518,34 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     return map;
   }, [conflicts]);
 
+  const shortBreak = useMemo(() => getShortBreakTimeRange(settings), [settings]);
+
+  const batchARows = useMemo(
+    () =>
+      buildBatchScheduleRows(
+        visibleScheduleEntries,
+        BATCH_A,
+        activeDays,
+        timeSlots,
+        settings,
+        conflictMapByEntryId
+      ),
+    [visibleScheduleEntries, activeDays, timeSlots, settings, conflictMapByEntryId]
+  );
+
+  const batchBRows = useMemo(
+    () =>
+      buildBatchScheduleRows(
+        visibleScheduleEntries,
+        BATCH_B,
+        activeDays,
+        timeSlots,
+        settings,
+        conflictMapByEntryId
+      ),
+    [visibleScheduleEntries, activeDays, timeSlots, settings, conflictMapByEntryId]
+  );
+
   const summaryCounts = useMemo(() => {
     let lectures = 0;
     let labs = 0;
@@ -357,15 +566,26 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     [classGroups, selectedClass]
   );
 
+  const subjectLegend = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const e of visibleScheduleEntries) {
+      const code = getShortSubjectName(e.subjectName);
+      if (code && !map.has(code)) {
+        map.set(code, e.subjectName);
+      }
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [visibleScheduleEntries]);
+
   const hasActiveFilters =
     selectedDept !== 'ALL' ||
-    selectedYear !== 'ALL' ||
     sessionFilter !== 'all' ||
     searchQuery.trim() !== '';
 
   const resetFilters = () => {
     onSelectDept('ALL');
-    onSelectYear('ALL');
+    const firstAvailable = YEAR_CATEGORIES.find(y => yearCounts[y.key] > 0)?.key;
+    if (firstAvailable) onSelectYear(firstAvailable);
     setSessionFilter('all');
     setSearchQuery('');
   };
@@ -697,36 +917,20 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
 
         {/* Step 2 & 3: Year -> Class -> Session Type -> Search */}
         <div className="flex flex-wrap items-center gap-3 border-t border-[#D2DAE6] bg-[#F6F8FB] p-3.5 dark:border-[#1D202B] dark:bg-[#07080C]">
-          {/* Step 2: Year Selector */}
+          {/* Step 2: Year Selector (Actual Academic Years Only) */}
           <div className="flex flex-wrap items-center gap-1">
             <span className="mr-1 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
               Year
             </span>
-            <button
-              type="button"
-              onClick={() => onSelectYear('ALL')}
-              className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
-                selectedYear === 'ALL'
-                  ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E] dark:text-white'
-                  : 'bg-white text-[#4F5969] ring-1 ring-[#D2DAE6] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:ring-[#1D202B] dark:hover:text-[#F5F7FA]'
-              }`}
-            >
-              All
-              <span className="ml-1 font-mono text-[11px] opacity-80 tabular-nums">
-                {yearCounts.ALL}
-              </span>
-            </button>
 
-            {YEAR_CATEGORIES.filter(y => y.key !== 'OTHER' || yearCounts.OTHER > 0).map(year => {
+            {YEAR_CATEGORIES.filter(y => yearCounts[y.key] > 0).map(year => {
               const isActive = selectedYear === year.key;
-              const isEmpty = yearCounts[year.key] === 0;
               return (
                 <button
                   key={year.key}
                   type="button"
-                  disabled={isEmpty}
                   onClick={() => onSelectYear(year.key)}
-                  className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                  className={`h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
                     isActive
                       ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E] dark:text-white'
                       : 'bg-white text-[#4F5969] ring-1 ring-[#D2DAE6] hover:text-[#090A0F] dark:bg-[#12141C] dark:text-[#8D95A5] dark:ring-[#1D202B] dark:hover:text-[#F5F7FA]'
@@ -1065,19 +1269,90 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               <h2 className="text-lg font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
                 {activeTitle}
               </h2>
-              <p className="mt-0.5 text-xs text-[#4F5969] dark:text-[#8D95A5]">{activeSubtitle}</p>
+              <p className="mt-0.5 text-xs text-[#4F5969] dark:text-[#8D95A5]">
+                {activeSubtitle}
+                {viewMode === 'class' && (
+                  <>
+                    <span className="mx-1.5 opacity-60" aria-hidden="true">
+                      ·
+                    </span>
+                    <span>
+                      3-Day Rotating Structure (Mon–Tue Labs · Wed–Thu Mixed · Fri–Sat Lectures)
+                    </span>
+                  </>
+                )}
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs font-semibold tabular-nums">
-              <span className="text-[#0077B6] dark:text-[#38B6FF]">
-                {summaryCounts.lectures} {summaryCounts.lectures === 1 ? 'Lecture' : 'Lectures'}
-              </span>
-              <span className="text-[#CBD2E0] dark:text-[#282C3B]" aria-hidden="true">
-                /
-              </span>
-              <span className="text-[#D8116D] dark:text-[#FF3399]">
-                {summaryCounts.labs} {summaryCounts.labs === 1 ? 'Lab Slot' : 'Lab Slots'}
-              </span>
+            <div className="flex flex-wrap items-center gap-3">
+              {viewMode === 'class' && (
+                <>
+                  {/* Format Switcher: Unified Class Weekly Grid vs B1 & B2 Separate Tables */}
+                  <div className="flex items-center gap-0.5 rounded-lg border border-[#D2DAE6] bg-[#EDF1F7] p-0.5 dark:border-[#1D202B] dark:bg-[#030305]">
+                    <button
+                      type="button"
+                      onClick={() => setDisplayFormat('weekly-grid')}
+                      className={`h-7 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                        displayFormat === 'weekly-grid'
+                          ? 'bg-white text-[#0077B6] shadow-xs dark:bg-[#12141C] dark:text-[#38B6FF]'
+                          : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+                      }`}
+                    >
+                      Weekly Grid (B1 &amp; B2)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDisplayFormat('batch-sections')}
+                      className={`h-7 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                        displayFormat === 'batch-sections'
+                          ? 'bg-white text-[#0077B6] shadow-xs dark:bg-[#12141C] dark:text-[#38B6FF]'
+                          : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+                      }`}
+                    >
+                      B1 &amp; B2 Tables
+                    </button>
+                  </div>
+
+                  {displayFormat === 'batch-sections' && (
+                    <div className="flex items-center gap-0.5 rounded-lg border border-[#D2DAE6] bg-white p-0.5 dark:border-[#1D202B] dark:bg-[#030305]">
+                      {(
+                        [
+                          { key: 'both', label: 'Both' },
+                          { key: BATCH_A, label: 'Batch B1' },
+                          { key: BATCH_B, label: 'Batch B2' }
+                        ] as { key: BatchSectionFilter; label: string }[]
+                      ).map(opt => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setBatchSectionFilter(opt.key)}
+                          className={`h-7 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                            batchSectionFilter === opt.key
+                              ? opt.key === BATCH_B
+                                ? 'bg-[#D8116D] text-white dark:bg-[#FF1F8E]'
+                                : 'bg-[#0077B6] text-white dark:bg-[#38B6FF] dark:text-[#030305]'
+                              : 'text-[#4F5969] hover:text-[#090A0F] dark:text-[#8D95A5] dark:hover:text-[#F5F7FA]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold tabular-nums">
+                <span className="text-[#0077B6] dark:text-[#38B6FF]">
+                  {summaryCounts.lectures} {summaryCounts.lectures === 1 ? 'Lecture' : 'Lectures'}
+                </span>
+                <span className="text-[#CBD2E0] dark:text-[#282C3B]" aria-hidden="true">
+                  /
+                </span>
+                <span className="text-[#D8116D] dark:text-[#FF3399]">
+                  {summaryCounts.labs} {summaryCounts.labs === 1 ? 'Lab Hr' : 'Lab Hrs'}
+                </span>
+              </div>
             </div>
           </div>
 
@@ -1094,6 +1369,196 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               >
                 Reset Filters
               </button>
+            </div>
+          ) : viewMode === 'class' && displayFormat === 'batch-sections' ? (
+            <div className="divide-y divide-[#D2DAE6] dark:divide-[#1D202B]">
+              {(
+                [
+                  {
+                    batchName: BATCH_A,
+                    rows: batchARows,
+                    accentText: 'text-[#0077B6] dark:text-[#38B6FF]',
+                    headerBg: 'bg-[#F3F8FC] dark:bg-[#070B12]'
+                  },
+                  {
+                    batchName: BATCH_B,
+                    rows: batchBRows,
+                    accentText: 'text-[#D8116D] dark:text-[#FF3399]',
+                    headerBg: 'bg-[#FDF4F8] dark:bg-[#12070D]'
+                  }
+                ] as const
+              )
+                .filter(
+                  section =>
+                    batchSectionFilter === 'both' || batchSectionFilter === section.batchName
+                )
+                .map(section => {
+                  const practicalCount = section.rows.filter(
+                    r => r.sessionType === 'practical'
+                  ).length;
+                  const theoryCount = section.rows.filter(
+                    r => r.sessionType === 'lecture'
+                  ).length;
+
+                  return (
+                    <div key={section.batchName} className="w-full">
+                      <div
+                        className={`flex flex-wrap items-center justify-between gap-2 border-b border-[#D2DAE6] px-5 py-3 dark:border-[#1D202B] ${section.headerBg}`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <h3
+                            className={`font-['Outfit'] text-base font-bold tracking-tight ${section.accentText}`}
+                          >
+                            Batch {section.batchName} — Weekly Timetable
+                          </h3>
+                          <span className="text-xs text-[#4F5969] dark:text-[#8D95A5]">
+                            {activeTitle}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5 font-mono text-xs text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                          <span>{practicalCount} Practical Labs (2h each)</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{theoryCount} Theory Lectures (1h each)</span>
+                        </div>
+                      </div>
+
+                      {section.rows.length === 0 ? (
+                        <div className="px-5 py-10 text-center text-xs text-[#4F5969] dark:text-[#8D95A5]">
+                          No sessions match the current filters for {section.batchName}.
+                        </div>
+                      ) : (
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[860px] border-collapse text-left">
+                            <thead>
+                              <tr className="border-b border-[#D2DAE6] bg-[#EDF1F7] dark:border-[#1D202B] dark:bg-[#050608]">
+                                <th className="w-[118px] px-4 py-2.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                                  Day
+                                </th>
+                                <th className="w-[172px] px-4 py-2.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                                  Time Slot
+                                </th>
+                                <th className="px-4 py-2.5 text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
+                                  Subject Name
+                                </th>
+                                <th className="w-[144px] px-4 py-2.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                                  Practical / Theory
+                                </th>
+                                <th className="w-[100px] px-4 py-2.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                                  Batch
+                                </th>
+                                <th className="w-[180px] px-4 py-2.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                                  Teacher Name
+                                </th>
+                                <th className="w-[148px] px-4 py-2.5 text-xs font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                                  Lab / Classroom
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {section.rows.map((row, rowIdx) => {
+                                const dayDivider =
+                                  row.isFirstOfDay && rowIdx > 0
+                                    ? 'border-t-2 border-[#C5D0E0] dark:border-[#242938]'
+                                    : 'border-t border-[#E2E8F0] dark:border-[#171A24]';
+
+                                if (
+                                  row.sessionType === 'lunch' ||
+                                  row.sessionType === 'short-break'
+                                ) {
+                                  const isShort = row.sessionType === 'short-break';
+                                  return (
+                                    <tr
+                                      key={row.id}
+                                      className={`${dayDivider} ${
+                                        isShort
+                                          ? 'bg-[#EEF4FA]/85 dark:bg-[#080C14]'
+                                          : 'bg-[#E8ECF2]/85 dark:bg-[#07090F]'
+                                      }`}
+                                    >
+                                      <td className="px-4 py-2 text-xs font-medium text-[#6B7285] dark:text-[#5B6475]">
+                                        {row.day}
+                                      </td>
+                                      <td className="px-4 py-2 font-mono text-xs text-[#4F5969] tabular-nums dark:text-[#8D95A5]">
+                                        {row.timeSlot}
+                                      </td>
+                                      <td
+                                        colSpan={5}
+                                        className="px-4 py-2 text-xs font-semibold tracking-wide text-[#4F5969] dark:text-[#8D95A5]"
+                                      >
+                                        {isShort
+                                          ? 'Short Break · 15 Minutes'
+                                          : 'Lunch Break · 45 Minutes'}
+                                      </td>
+                                    </tr>
+                                  );
+                                }
+
+                                const isLab = row.sessionType === 'practical';
+
+                                return (
+                                  <tr
+                                    key={row.id}
+                                    className={`${dayDivider} transition-colors odd:bg-white even:bg-[#F5F7FB] hover:bg-[#E7F2FA] dark:odd:bg-[#0A0B0F] dark:even:bg-[#0E1018] dark:hover:bg-[#141824]`}
+                                  >
+                                    <td
+                                      className={`px-4 py-2.5 text-xs ${
+                                        row.isFirstOfDay
+                                          ? 'font-bold text-[#090A0F] dark:text-[#F5F7FA]'
+                                          : 'font-medium text-[#6B7285] dark:text-[#6B7285]'
+                                      }`}
+                                    >
+                                      {row.day}
+                                    </td>
+                                    <td className="px-4 py-2.5 font-mono text-xs font-medium text-[#374151] tabular-nums dark:text-[#D0D7E5]">
+                                      {row.timeSlot}
+                                    </td>
+                                    <td
+                                      title={row.subjectName}
+                                      className="px-4 py-2.5 text-xs font-semibold text-[#090A0F] dark:text-[#F5F7FA]"
+                                    >
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-mono font-bold tracking-wide">
+                                          {getShortSubjectName(row.subjectName)}
+                                        </span>
+                                        {row.conflict && (
+                                          <span
+                                            title={row.conflict.message}
+                                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D8116D] dark:text-[#FF3399]"
+                                          >
+                                            <AlertTriangle size={12} />
+                                            <span>{row.conflict.category}</span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td
+                                      className={`px-4 py-2.5 text-xs font-semibold ${
+                                        isLab
+                                          ? 'text-[#D8116D] dark:text-[#FF3399]'
+                                          : 'text-[#0077B6] dark:text-[#38B6FF]'
+                                      }`}
+                                    >
+                                      {row.typeLabel}
+                                    </td>
+                                    <td className="px-4 py-2.5 font-mono text-xs font-semibold text-[#090A0F] tabular-nums dark:text-[#F5F7FA]">
+                                      {row.batchLabel}
+                                    </td>
+                                    <td className="px-4 py-2.5 text-xs text-[#374151] dark:text-[#C4CCD9]">
+                                      {row.teacherName}
+                                    </td>
+                                    <td className="px-4 py-2.5 font-mono text-xs font-medium text-[#090A0F] tabular-nums dark:text-[#E2E8F0]">
+                                      {row.roomNo}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1129,7 +1594,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                         >
                           <td className="border-r border-[#D2DAE6] px-3.5 py-3 font-mono text-xs tabular-nums dark:border-[#1D202B]">
                             <div className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
-                              P{periodIndex}
+                              Lunch
                             </div>
                             <div className="mt-0.5 text-[11px] text-[#4F5969] dark:text-[#8D95A5]">
                               {cleanTime}
@@ -1139,17 +1604,20 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             colSpan={activeDays.length}
                             className="px-4 py-3 text-center text-xs font-semibold tracking-wide text-[#4F5969] dark:text-[#6B7285]"
                           >
-                            Lunch Break · {cleanTime}
+                            Lunch Break (45 min) · {cleanTime}
                           </td>
                         </tr>
                       );
                     }
 
+                    const showShortBreakAfterRow =
+                      settings.lunchBreakPeriod >= 5 &&
+                      periodIndex === SHORT_BREAK_AFTER_PERIOD &&
+                      activePeriods.some(p => p > SHORT_BREAK_AFTER_PERIOD && p < settings.lunchBreakPeriod);
+
                     return (
-                      <tr
-                        key={periodIndex}
-                        className="border-b border-[#D2DAE6] transition-colors odd:bg-white even:bg-[#F5F7FB] hover:bg-[#E7F2FA] last:border-b-0 dark:border-[#1D202B] dark:odd:bg-[#0A0B0F] dark:even:bg-[#0E1018] dark:hover:bg-[#141824]"
-                      >
+                      <React.Fragment key={periodIndex}>
+                        <tr className="border-b border-[#D2DAE6] transition-colors odd:bg-white even:bg-[#F5F7FB] hover:bg-[#E7F2FA] last:border-b-0 dark:border-[#1D202B] dark:odd:bg-[#0A0B0F] dark:even:bg-[#0E1018] dark:hover:bg-[#141824]">
                         <td className="border-r border-[#D2DAE6] bg-[#EDF1F7]/70 px-3.5 py-3 align-top font-mono text-xs tabular-nums dark:border-[#1D202B] dark:bg-[#050608]/70">
                           <div className="font-semibold text-[#090A0F] dark:text-[#F5F7FA]">
                             P{periodIndex}
@@ -1162,10 +1630,65 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                         {activeDays.map(day => {
                           const entries = entriesBySlot.get(`${day}-${periodIndex}`) || [];
 
+                          // In Class View, merge continuous 2-hour practical blocks (e.g. P1+P2 = 9-11 AM,
+                          // P3+P4 = 11:15 AM-1:15 PM, P7+P8 = 3-5 PM) into one unified 2-hour cell
+                          // showing B1 and B2 running simultaneously on different subjects!
+                          const matchesPracticalBlock = (a: ScheduleEntry[], b: ScheduleEntry[]) =>
+                            a.length > 0 &&
+                            a.length === b.length &&
+                            a.every(e => e.sessionType === 'practical') &&
+                            b.every(e => e.sessionType === 'practical') &&
+                            a.every(
+                              (e, idx) =>
+                                b[idx] &&
+                                e.batchName === b[idx].batchName &&
+                                e.subjectName === b[idx].subjectName &&
+                                e.facultyName === b[idx].facultyName &&
+                                e.roomNo === b[idx].roomNo
+                            );
+
+                          const prevEntries =
+                            viewMode === 'class' &&
+                            periodIndex > 1 &&
+                            periodIndex - 1 !== SHORT_BREAK_AFTER_PERIOD &&
+                            periodIndex - 1 !== settings.lunchBreakPeriod &&
+                            activePeriods.includes(periodIndex - 1)
+                              ? entriesBySlot.get(`${day}-${periodIndex - 1}`) || []
+                              : [];
+
+                          if (viewMode === 'class' && matchesPracticalBlock(prevEntries, entries)) {
+                            // Already spanned by rowSpan={2} from the previous period row
+                            return null;
+                          }
+
+                          const nextEntries =
+                            viewMode === 'class' &&
+                            periodIndex !== SHORT_BREAK_AFTER_PERIOD &&
+                            periodIndex + 1 !== settings.lunchBreakPeriod &&
+                            activePeriods.includes(periodIndex + 1)
+                              ? entriesBySlot.get(`${day}-${periodIndex + 1}`) || []
+                              : [];
+
+                          const isMergedTwoHourLab =
+                            viewMode === 'class' && matchesPracticalBlock(entries, nextEntries);
+
+                          const nextSlotObj = isMergedTwoHourLab
+                            ? timeSlots.find(t => t.periodIndex === periodIndex + 1)
+                            : undefined;
+                          const mergedTimeRange =
+                            slotObj && nextSlotObj
+                              ? `${slotObj.startTime} - ${nextSlotObj.endTime}`
+                              : cleanTime;
+
                           return (
                             <td
                               key={day}
-                              className="h-[94px] border-r border-[#D2DAE6] p-2 align-top last:border-r-0 dark:border-[#1D202B]"
+                              rowSpan={isMergedTwoHourLab ? 2 : 1}
+                              className={`border-r border-[#D2DAE6] p-2 align-top last:border-r-0 dark:border-[#1D202B] ${
+                                isMergedTwoHourLab
+                                  ? 'h-[188px] bg-[#FAFBFD] dark:bg-[#0B0D14]'
+                                  : 'h-[94px]'
+                              }`}
                             >
                               {entries.length === 0 ? (
                                 <div className="flex h-full min-h-[78px] flex-col items-center justify-center rounded-lg border border-dashed border-[#D2DAE6] bg-[#F5F7FB]/80 px-2 text-center dark:border-[#1D202B] dark:bg-[#0D1017]/60">
@@ -1174,37 +1697,70 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                                   </span>
                                 </div>
                               ) : (
-                                <div className="flex flex-col gap-1.5">
+                                <div className="flex h-full flex-col gap-1.5">
+                                  {viewMode === 'class' &&
+                                    entries.length > 1 &&
+                                    entries.every(e => e.sessionType === 'practical') && (
+                                      <div className="flex items-center justify-between gap-1 px-0.5 text-[10px] font-semibold tracking-wide text-[#4F5969] dark:text-[#8D95A5]">
+                                        <span className="text-[#D8116D] dark:text-[#FF3399]">
+                                          {isMergedTwoHourLab ? '2-Hr Practical' : 'Parallel Labs'}
+                                        </span>
+                                        <span className="font-mono tabular-nums">
+                                          {isMergedTwoHourLab
+                                            ? mergedTimeRange
+                                            : entries.map(e => e.batchName).filter(Boolean).join(' + ')}
+                                        </span>
+                                      </div>
+                                    )}
                                   {entries.map(entry => {
                                     const conflict = conflictMapByEntryId.get(entry.id);
                                     const isLab = entry.sessionType === 'practical';
+                                    const isBatchB1 = isLab && entry.batchName === BATCH_A;
 
                                     const cardStyle = conflict
                                       ? 'border-[#D8116D] bg-[#D8116D]/12 dark:border-[#FF1F8E] dark:bg-[#FF1F8E]/15'
                                       : isLab
-                                      ? 'border-[#D8116D]/30 bg-white shadow-xs hover:border-[#D8116D] dark:border-[#FF1F8E]/35 dark:bg-[#FF1F8E]/[0.10] dark:shadow-none dark:hover:border-[#FF1F8E]/65'
+                                      ? isBatchB1
+                                        ? 'border-[#0077B6]/40 bg-[#F3F8FC] shadow-xs hover:border-[#0077B6] dark:border-[#38B6FF]/40 dark:bg-[#38B6FF]/[0.10] dark:shadow-none dark:hover:border-[#38B6FF]/70'
+                                        : 'border-[#D8116D]/35 bg-[#FDF4F8] shadow-xs hover:border-[#D8116D] dark:border-[#FF1F8E]/40 dark:bg-[#FF1F8E]/[0.10] dark:shadow-none dark:hover:border-[#FF1F8E]/70'
                                       : 'border-[#0077B6]/30 bg-white shadow-xs hover:border-[#0077B6] dark:border-[#38B6FF]/35 dark:bg-[#38B6FF]/[0.09] dark:shadow-none dark:hover:border-[#38B6FF]/65';
 
                                     return (
                                       <div
                                         key={entry.id}
-                                        className={`rounded-lg border p-2.5 transition-colors duration-150 ${cardStyle}`}
+                                        title={entry.subjectName}
+                                        className={`rounded-lg border p-2.5 transition-colors duration-150 ${
+                                          isMergedTwoHourLab ? 'flex-1' : ''
+                                        } ${cardStyle}`}
                                       >
-                                        <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#090A0F] dark:text-[#F5F7FA]">
-                                          {entry.subjectName}
+                                        <div className="flex items-start justify-between gap-1.5">
+                                          <div className="font-mono text-sm font-bold tracking-wide text-[#090A0F] dark:text-[#F5F7FA]">
+                                            {getShortSubjectName(entry.subjectName)}
+                                          </div>
+                                          {isLab && entry.batchName && (
+                                            <span
+                                              className={`shrink-0 font-mono text-[11px] font-bold tabular-nums ${
+                                                isBatchB1
+                                                  ? 'text-[#0077B6] dark:text-[#38B6FF]'
+                                                  : 'text-[#D8116D] dark:text-[#FF3399]'
+                                              }`}
+                                            >
+                                              {entry.batchName}
+                                            </span>
+                                          )}
                                         </div>
 
                                         <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
                                           <span
                                             className={`font-semibold ${
                                               isLab
-                                                ? 'text-[#D8116D] dark:text-[#FF3399]'
+                                                ? isBatchB1
+                                                  ? 'text-[#0077B6] dark:text-[#38B6FF]'
+                                                  : 'text-[#D8116D] dark:text-[#FF3399]'
                                                 : 'text-[#0077B6] dark:text-[#38B6FF]'
                                             }`}
                                           >
-                                            {isLab
-                                              ? `Lab${entry.batchName ? ` · ${entry.batchName}` : ''}`
-                                              : 'Lecture'}
+                                            {isLab ? 'Lab (2h)' : 'Theory'}
                                           </span>
 
                                           {viewMode !== 'room' && (
@@ -1248,11 +1804,53 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                             </td>
                           );
                         })}
-                      </tr>
+                        </tr>
+                        {showShortBreakAfterRow && (
+                          <tr className="border-b border-[#D2DAE6] bg-[#EEF4FA] dark:border-[#1D202B] dark:bg-[#080C14]">
+                            <td className="border-r border-[#D2DAE6] px-3.5 py-2 font-mono text-xs tabular-nums dark:border-[#1D202B]">
+                              <div className="font-semibold text-[#0077B6] dark:text-[#38B6FF]">
+                                Break
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[#4F5969] dark:text-[#8D95A5]">
+                                {shortBreak.timeRange}
+                              </div>
+                            </td>
+                            <td
+                              colSpan={activeDays.length}
+                              className="px-4 py-2 text-center text-xs font-semibold tracking-wide text-[#4F5969] dark:text-[#8D95A5]"
+                            >
+                              Short Break (15 min) · {shortBreak.timeRange}
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {/* Subject Abbreviations Legend */}
+          {subjectLegend.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-[#D2DAE6] bg-[#F6F8FB] px-5 py-3 text-xs dark:border-[#1D202B] dark:bg-[#07080C]">
+              <span className="font-semibold text-[#4F5969] dark:text-[#8D95A5]">
+                Subject Key:
+              </span>
+              {subjectLegend.map(([code, fullName]) => (
+                <span
+                  key={code}
+                  className="inline-flex items-baseline gap-1 text-[#374151] dark:text-[#C4CCD9]"
+                >
+                  <strong className="font-mono font-bold text-[#0077B6] dark:text-[#38B6FF]">
+                    {code}
+                  </strong>
+                  <span className="text-[#9AA3B5] dark:text-[#4B556B]" aria-hidden="true">
+                    =
+                  </span>
+                  <span>{fullName}</span>
+                </span>
+              ))}
             </div>
           )}
         </section>

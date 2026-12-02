@@ -41,9 +41,10 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           type="button"
           onClick={() => onChangePage('home')}
-          className="shrink-0 whitespace-nowrap font-['Outfit'] text-lg font-bold tracking-tight text-[#090A0F] transition-colors hover:text-[#0077B6] dark:text-[#F5F7FA] dark:hover:text-[#38B6FF]"
+          className="shrink-0 whitespace-nowrap font-['Outfit'] text-lg font-bold tracking-tight transition-opacity hover:opacity-85"
         >
-          Timetable Studio
+          <span className="text-[#0077B6] dark:text-[#38B6FF]">TimeTable</span>{' '}
+          <span className="text-[#D8116D] dark:text-[#FF1F8E]">Studio</span>
         </button>
 
         {/* Zone 2: Right-aligned single-line navigation links */}

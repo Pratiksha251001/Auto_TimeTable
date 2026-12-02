@@ -664,8 +664,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
           {/* Brand & Summary */}
           <div className="md:col-span-5">
-            <div className="font-['Outfit'] text-lg font-bold tracking-tight text-[#090A0F] dark:text-[#F5F7FA]">
-              Timetable Studio
+            <div className="font-['Outfit'] text-lg font-bold tracking-tight">
+              <span className="text-[#0077B6] dark:text-[#38B6FF]">TimeTable</span>{' '}
+              <span className="text-[#D8116D] dark:text-[#FF1F8E]">Studio</span>
             </div>
             <p className="mt-2.5 max-w-sm text-sm leading-relaxed text-[#4F5969] dark:text-[#8D95A5]">
               Automatic conflict-free academic timetable generator organized by department,
@@ -730,7 +731,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
 
         <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-[#D2DAE6] pt-6 text-xs text-[#4F5969] dark:border-[#1D202B] dark:text-[#8D95A5]">
-          <span>© {now.getFullYear()} Timetable Studio. All rights reserved.</span>
+          <span>
+            © {now.getFullYear()}{' '}
+            <span className="font-semibold text-[#0077B6] dark:text-[#38B6FF]">TimeTable</span>{' '}
+            <span className="font-semibold text-[#D8116D] dark:text-[#FF1F8E]">Studio</span>. All
+            rights reserved.
+          </span>
           <span>Import-Only Academic Scheduler · Dark &amp; Light Themes</span>
         </div>
       </footer>

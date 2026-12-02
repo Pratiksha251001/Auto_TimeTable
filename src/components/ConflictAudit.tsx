@@ -67,8 +67,8 @@ export const ConflictAudit: React.FC<ConflictAuditProps> = ({
                   } Detected`}
             </h2>
             <p className="mt-1 text-xs text-[#5B6475] tabular-nums dark:text-[#8D95A5]">
-              {fitness}% fit · Solved in {executionTimeMs}ms · 0 faculty clashes, 0 room overlaps,
-              continuous 2-hour labs enforced
+              {fitness}% fit · Solved in {executionTimeMs}ms · 3-Day Rotating Mon–Sat verified
+              (Mon–Tue dual labs · Wed–Thu mixed · Fri–Sat lectures · 15m short + 45m lunch breaks)
             </p>
           </div>
         </div>

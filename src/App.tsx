@@ -18,7 +18,7 @@ import {
   SubjectAllocation
 } from './types/timetable';
 
-import { generateTimetable } from './utils/aiSolver';
+import { generateTimetable, normalizeBatchesToAB } from './utils/aiSolver';
 import { exportToExcel } from './utils/exportUtils';
 import { ParsedDataset } from './utils/excelParser';
 import { AcademicYearKey } from './utils/yearClassifier';
@@ -79,13 +79,13 @@ export const App: React.FC = () => {
   const [classGroups, setClassGroups] = useState<ClassGroup[]>([]);
   const [allocations, setAllocations] = useState<SubjectAllocation[]>([]);
 
-  // Solver Settings
+  // Solver Settings (8 slots/day = 7 teaching periods + 1 Lunch Break: Mon-Fri 2x2hr labs + 3 lectures, Sat 7 lectures)
   const [settings, setSettings] = useState<ConstraintSettings>({
     workingDays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
-    periodsPerDay: 7,
+    periodsPerDay: 8,
     startTime: '09:00',
     periodDurationMinutes: 60,
-    lunchBreakPeriod: 4,
+    lunchBreakPeriod: 5,
     populationSize: 50,
     maxGenerations: 100,
     mutationRate: 0.1,
@@ -255,16 +255,41 @@ export const App: React.FC = () => {
   };
 
   const handleUploadedData = (data: ParsedDataset) => {
+    const normalizedAllocations = data.allocations.map(alloc => {
+      const batches = normalizeBatchesToAB(alloc.batches, alloc.practicalBatches);
+      return {
+        ...alloc,
+        batches,
+        practicalBatches: batches.length
+      };
+    });
+
+    const normalizedClassGroups = data.classGroups.map(cls => {
+      const classBatchSet = new Set<string>();
+      for (const alloc of normalizedAllocations) {
+        if (alloc.className === cls.name) {
+          alloc.batches.forEach(b => classBatchSet.add(b));
+        }
+      }
+      const fallbackBatches = normalizeBatchesToAB(cls.batches, cls.batches.length);
+      const finalBatches =
+        classBatchSet.size > 0 ? Array.from(classBatchSet).sort() : fallbackBatches;
+      return {
+        ...cls,
+        batches: finalBatches
+      };
+    });
+
     setRooms(data.rooms);
     setFaculty(data.faculty);
-    setClassGroups(data.classGroups);
-    setAllocations(data.allocations);
+    setClassGroups(normalizedClassGroups);
+    setAllocations(normalizedAllocations);
     setSelectedDept('ALL');
     setSelectedYear('ALL');
-    setSelectedClass(data.classGroups[0]?.name || '');
+    setSelectedClass(normalizedClassGroups[0]?.name || '');
     setActivePage('schedule');
-    if (data.allocations.length > 0) {
-      runSolverWith(data.allocations, data.rooms, settings, true);
+    if (normalizedAllocations.length > 0) {
+      runSolverWith(normalizedAllocations, data.rooms, settings, true);
     } else {
       setGenerationResult(null);
     }
